@@ -113,6 +113,8 @@ function catalogProduct(payload, id, catalog) {
   product.goods_sort = Number(payload.goods_sort ?? product.goods_sort ?? 100);
   product.approvalStatus = Number(payload.approvalStatus ?? product.approvalStatus ?? 10);
   product.goods_image = String(payload.goods_image ?? payload.image ?? product.goods_image);
+  delete product.expectedStock;
+  if (Object.hasOwn(product, 'stock')) product.stock = stock;
   product.spec = [{ ...(product.spec?.[0] || {}), goods_spec_id: product.spec?.[0]?.goods_spec_id || id, goods_id: id, goods_price: price, line_price: product.goods_min_line_price, stock_num: stock, goods_sales: Number(product.goods_sales || 0), goods_weight: 1, spec_sku_id: product.spec?.[0]?.spec_sku_id || '' }];
   return product;
 }
@@ -332,7 +334,7 @@ export function adminBusinessApi(store, route, params, admin, method) {
   }
   if (route === '/tea/members' && method === 'GET') {
     const keyword = String(params.keyword || params.nickName || params.phone || '').trim();
-    const rows = state.users.filter((user) => !keyword || [user.nickName, user.phone, user.invitation_code].some((value) => String(value).includes(keyword))).map((user) => ({ memberId: user.member_id, member_id: user.member_id, nickName: user.nickName, phone: user.phone, amount: user.amount, score: user.score, eCardNumber: user.e_card_number, invitationCode: user.invitation_code, parentId:user.parentId || 0, certification:user.certification || {status:'未提交'}, status: user.status === '1' ? '停用' : '正常', createTime: user.create_time || '' }));
+    const rows = state.users.filter(user => !user.deletedAt).filter((user) => !keyword || [user.nickName, user.phone, user.invitation_code, user.memberRemark || ''].some((value) => String(value).includes(keyword))).map((user) => ({ memberId: user.member_id, member_id: user.member_id, nickName: user.nickName, memberRemark: user.memberRemark || '', phone: user.phone, amount: user.amount, score: user.score, eCardNumber: user.e_card_number, invitationCode: user.invitation_code, parentId:user.parentId || 0, certification:user.certification || {status:'未提交'}, status: user.status === '1' ? '停用' : '正常', createTime: user.create_time || '' }));
     return ok(page(rows, params));
   }
   const memberMatch = route.match(/^\/tea\/members\/(\d+)$/);

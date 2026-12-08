@@ -10,8 +10,8 @@ function setup() {
   const store = createMemoryStore(state, () => {}, 'shared');
   const admin = (route, p = {}, method = 'GET') => sharedAdmin(store, '/tea' + route, p, { userName: 'qa', userId: 1 }, method);
   const h5 = (route, p = {}, token = '', method = 'POST') => sharedH5(store, route, p, token, method);
-  assert.equal(admin('/members', { phone: '19900000000', nickName: '上家', password: 'test-password', payPassword: PAY }, 'POST').code, 200);
-  const token = h5('/member/accountLogin', { phone: '19900000000', password: 'test-password' }).data.token;
+  assert.equal(admin('/members', { phone: '19900000000', nickName: '上家', password: '135790', payPassword: PAY }, 'POST').code, 200);
+  const token = h5('/member/accountLogin', { phone: '19900000000', password: '135790' }).data.token;
   return { store, state, admin, h5, token, user: state.users[0] };
 }
 const upload = (h5, token, image = PNG) => h5('/_upload', { image }, token);
@@ -21,12 +21,12 @@ test('registration page never asks for an SMS code and an invitation link resolv
   assert.equal(h5('/index/getStoreInfo', {}, '', 'GET').data.register_verify, '0');
   assert.equal(h5('/member/getInvitationCode', { member_id: user.member_id }, '', 'GET').data, user.invitation_code);
   assert.equal(h5('/member/getInvitationCode', { member_id: 99999 }, '', 'GET').code, 0);
-  const made = h5('/member/registerAnAccount', { mobile: '13800138222', password: 'long-password', rest_password: 'long-password', invi_code: user.invitation_code });
+  const made = h5('/member/registerAnAccount', { mobile: '13800138222', password: '135790', rest_password: '135790', invi_code: user.invitation_code });
   assert.equal(made.code, 1);
   assert.equal(store.state.users.at(-1).parentId, user.member_id);
   user.status = '1';
   assert.equal(h5('/member/getInvitationCode', { member_id: user.member_id }, '', 'GET').code, 0, 'a paused inviter cannot recruit');
-  assert.equal(h5('/member/registerAnAccount', { mobile: '13800138223', password: 'long-password', invi_code: user.invitation_code }).code, 0);
+  assert.equal(h5('/member/registerAnAccount', { mobile: '13800138223', password: '135790', invi_code: user.invitation_code }).code, 0);
 });
 
 test('the invitation poster is available to logged-in members only', () => {
@@ -62,14 +62,14 @@ test('receiving accounts: bank, WeChat and Alipay save independently behind the 
 
 test('self-registration has a daily cap that administrators can change or set to 0 to close it', () => {
   const { h5, admin, store } = setup();
-  const signup = n => h5('/member/registerAnAccount', { mobile: '1390000' + String(1000 + n), password: 'long-password' });
-  assert.equal(admin('/content/business', { value: { ...defaults, registerDailyLimit: 2 } }, 'PUT').code, 200);
+  const signup = n => h5('/member/registerAnAccount', { mobile: '1390000' + String(1000 + n), password: '135790' });
+  assert.equal(admin('/content/business', { revision: admin('/content').data.rows.find(row=>row.id==='business').revision, value: { ...defaults, registerDailyLimit: 2 } }, 'PUT').code, 200);
   assert.equal(signup(1).code, 1); assert.equal(signup(2).code, 1);
   const third = signup(3); assert.equal(third.code, 0); assert.match(third.msg, /上限/);
   assert.equal(store.state.users.length, 3);
-  assert.equal(admin('/content/business', { value: { ...defaults, registerDailyLimit: 0 } }, 'PUT').code, 200);
+  assert.equal(admin('/content/business', { revision: admin('/content').data.rows.find(row=>row.id==='business').revision, value: { ...defaults, registerDailyLimit: 0 } }, 'PUT').code, 200);
   assert.match(signup(4).msg, /暂未开放/);
-  assert.equal(admin('/content/business', { value: { ...defaults, registerDailyLimit: -1 } }, 'PUT').code, 400);
-  assert.equal(admin('/content/business', { value: { ...defaults, registerDailyLimit: 10 } }, 'PUT').code, 200);
+  assert.equal(admin('/content/business', { revision: admin('/content').data.rows.find(row=>row.id==='business').revision, value: { ...defaults, registerDailyLimit: -1 } }, 'PUT').code, 400);
+  assert.equal(admin('/content/business', { revision: admin('/content').data.rows.find(row=>row.id==='business').revision, value: { ...defaults, registerDailyLimit: 10 } }, 'PUT').code, 200);
   assert.equal(signup(5).code, 1);
 });

@@ -479,7 +479,7 @@ export async function integration(config) {
     const pool=good(await m('/loodgoods/getCategoryGoodsList',{specialarea_id:'grab'},'POST',h5,buyerToken),1).list.data;
     assert.ok(pool.some(x=>x.order_id===first&&x.goods_price==='1030.00'));
     const bought=good(await grab(buyerToken,{order_id:first,goods_id:product.goods_id}),1);
-    assert.equal(user(B).e_card_number,'79.40'); assert.equal(user(S).score,'10.30'); assert.equal(user(S).profits[0].amount,'10.30');
+    assert.equal(user(B).e_card_number,'79.40'); assert.equal(user(S).score,'10.00'); assert.equal(user(S).profits[0].amount,'10.00');
     assert.equal(user(S).warehouse.find(x=>x.order_id===first).pay_status,'已售出');
     assert.equal(user(B).warehouse.find(x=>x.order_id===bought.order_id).pay_price,'1030.00');
     assert.equal(user(S).amount,'1000.00'); assert.equal(user(B).amount,'0.00');

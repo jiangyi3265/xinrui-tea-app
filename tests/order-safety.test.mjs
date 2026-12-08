@@ -8,9 +8,9 @@ function setup() {
   const store=createMemoryStore({users:[],sessions:{},nextId:100,catalog:[],auctions:[],auctionBids:[],adminNotices:[],content:{}},()=>{},'shared');
   const admin=(route,p={},method='GET')=>sharedAdmin(store,'/tea'+route,p,{userName:'test',userId:1},method);
   const h5=(route,p={},token='',method='POST')=>sharedH5(store,route,p,token,method);
-  for(const i of [1,2]) admin('/members',{phone:'1380013800'+i,nickName:'测试'+i,password:'local-password',payPassword:'246810'},'POST');
-  const token=h5('/member/accountLogin',{phone:'13800138001',password:'local-password'}).data.token;
-  const other=h5('/member/accountLogin',{phone:'13800138002',password:'local-password'}).data.token;
+  for(const i of [1,2]) admin('/members',{phone:'1380013800'+i,nickName:'测试'+i,password:'135790',payPassword:'246810'},'POST');
+  const token=h5('/member/accountLogin',{phone:'13800138001',password:'135790'}).data.token;
+  const other=h5('/member/accountLogin',{phone:'13800138002',password:'135790'}).data.token;
   const regions=h5('/region/getAllList').data;
   const region=[regions[0].id,regions[0].city[0].id,regions[0].city[0].region[0].id].join(',');
   for(const [t,name] of [[token,'本人收货人'],[other,'他人收货人']]) assert.equal(h5('/address/add',{name,phone:'13800138001',detail:'隔离测试地址',region},t).code,1);

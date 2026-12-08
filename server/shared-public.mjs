@@ -1,5 +1,7 @@
 import { ok, fail, clone, paginate, publicCatalog } from './demo/data.mjs';
 import { ensureAuctions, auctionView } from './demo/auction.mjs';
+import { grabPool, marketplacePage } from './grab.mjs';
+import { lootTime, clock } from './schedule.mjs';
 
 const description = product => String(product.description || '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\n','<br>');
 const auctionTime = auction => ({new_time:Math.floor(Date.now()/1000),start_time:auction ? Date.parse(auction.startTime)/1000 : 0,start_buy_time:auction ? Date.parse(auction.startTime)/1000 : 0,end_time:auction ? Date.parse(auction.endTime)/1000 : 0});
@@ -9,8 +11,22 @@ export function categories(state) {
 }
 
 // Shared storefront reads only persisted business records, never demo samples.
-export function sharedPublic(store, route, p, user) {
+export function sharedPublic(store, route, p, user, getRules) {
+  if (['/notice/getNotice','/notice/getNoticeInfo'].includes(route)) {
+    const notices=(store.state.adminNotices || []).filter(n=>String(n.status ?? '0')==='0').map(n=>({...clone(n),id:n.noticeId ?? n.id,title:n.noticeTitle ?? n.title,content:n.noticeContent ?? n.content}));
+    if (route==='/notice/getNotice') return ok(notices);
+    const notice=notices.find(n=>String(n.id)===String(p.id || p.notice_id));
+    return notice ? ok(notice) : fail('公告不存在或已停用');
+  }
+  if (route==='/goods/getCategory') return ok({categoryList:categories(store.state)});
   const products=publicCatalog(store);
+  if (p.order_id && ['/goods/getLootDetails','/goods/getIsAuction','/goods/getPurchaseNum'].includes(route)) {
+    const product = grabPool(store).find(x => String(x.order_id) === String(p.order_id) && String(x.goods_id) === String(p.goods_id));
+    if (!product) return fail('寄售商品已下架或已成交，请刷新列表');
+    if (route !== '/goods/getLootDetails') return route === '/goods/getIsAuction' ? ok(1) : ok({ num: 1, purchase_num: 1, limit_num: 1, source: 'consignment' });
+    return ok({ ...product, content: description(product), image: [{ file_path: product.goods_image }], value: product.goods_price,
+      time_info: { ...lootTime(getRules(store.state), false, clock.now(), user), stock_num: 1 } });
+  }
   if (route==='/index/getSubscribeSetting') return ok({is_open:0,message:'预约收费及通知规则尚未配置，当前未开放'});
   if (['/auction/list','/auction/detail','/goods/getLootDetails','/loodgoods/getCategoryGoodsList','/goods/getPurchaseNum','/goods/getIsAuction'].includes(route)) {
     const auctions=ensureAuctions(store).filter(a=>a.status!=='cancelled' && a.status!=='draft' && products.some(x=>String(x.goods_id)===String(a.goodsId)));
@@ -47,11 +63,15 @@ export function sharedPublic(store, route, p, user) {
     // This is available stock, not an invented per-member purchase policy.
     return route==='/goods/getIsAuction' ? ok(1) : ok({num:stock,purchase_num:stock,limit_num:stock,source:'available_stock'});
   }
-  if (route==='/goods/getCategory') return ok({categoryList:categories(store.state)});
   if (route==='/category/getCategoryGoodsList') {
-    let list=products.filter(x=>!Number(p.category_id) || Number(x.category_id)===Number(p.category_id));
-    if (Number(p.product_types)===3) list=list.map(x=>({...clone(x),product_types:3,score_price:x.goods_min_price}));
-    return ok({list:paginate(list,p)});
+    let list;
+    if (String(p.marketplace) === '1') list = marketplacePage(store, products, p);
+    else {
+      const rows = products.filter(x=>!Number(p.category_id) || Number(x.category_id)===Number(p.category_id));
+      list = String(p.homepage) === '1' ? paginate(rows.slice(0,12),{page:1,limit:12}) : paginate(rows,p);
+    }
+    if (Number(p.product_types)===3) list.data=list.data.map(x=>({...clone(x),product_types:3,score_price:x.goods_min_price}));
+    return ok({list});
   }
   if (['/shopgoods/getDetails','/score/getDetails'].includes(route)) {
     const product=products.find(x=>String(x.goods_id)===String(p.goods_id));
@@ -62,12 +82,6 @@ export function sharedPublic(store, route, p, user) {
       detail.spec=detail.spec.map(s=>({...s,score_price:s.goods_price,goods_price:'0.00',spec_sku_id:'score'+s.spec_sku_id}));
     }
     return ok({detail});
-  }
-  if (['/notice/getNotice','/notice/getNoticeInfo'].includes(route)) {
-    const notices=(store.state.adminNotices || []).filter(n=>String(n.status ?? '0')==='0').map(n=>({...clone(n),id:n.noticeId ?? n.id,title:n.noticeTitle ?? n.title,content:n.noticeContent ?? n.content}));
-    if (route==='/notice/getNotice') return ok(notices);
-    const notice=notices.find(n=>String(n.id)===String(p.id || p.notice_id));
-    return notice ? ok(notice) : fail('公告不存在或已停用');
   }
   if (route==='/goods/getGoodsEvaluation') {
     const list=store.state.users.flatMap(u=>u.reviews.map(r=>({...clone(r),member:{nickName:u.nickName,avatarUrl:u.headimg}}))).filter(r=>!p.goods_id || String(r.goods_id)===String(p.goods_id));

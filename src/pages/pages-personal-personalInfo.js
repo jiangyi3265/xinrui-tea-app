@@ -217,7 +217,7 @@ export default {
     i.default = {
       components: { uniIcons: e.default },
       data: function () {
-        return { userinfo: {}, showLogin: !1 };
+        return { userinfo: {}, showLogin: !1, avatarUploading: !1 };
       },
       onShow: function () {
         this.getinit();
@@ -225,7 +225,7 @@ export default {
       methods: {
         getinit: function () {
           var n = this;
-          this.request("/member/getMemberDetails").then(function (i) {
+          return this.request("/member/getMemberDetails").then(function (i) {
             (-500 == i.data.code && (n.showLogin = !0),
               1 == i.data.code && (n.userinfo = i.data.data));
           });
@@ -235,24 +235,32 @@ export default {
         },
         uploadload: function () {
           var n = this;
+          if (n.avatarUploading) return;
           uni.chooseImage({
             count: 1,
             sourceType: ["album"],
             success: function (i) {
+              if (i.tempFiles && i.tempFiles[0] && i.tempFiles[0].size > 1024 * 1024) { n.$tip('头像不能超过1MB，请选择较小的图片'); return; }
+              n.avatarUploading = !0;
+              uni.showLoading({ title: '正在保存头像', mask: !0 });
+              var finish = function () { n.avatarUploading = !1; uni.hideLoading(); };
               uni.uploadFile({
                 url: "/upload/image",
                 filePath: i.tempFilePaths[0],
                 name: "iFile",
                 header: { token: uni.getStorageSync("TOKEN"), Version: "102" },
                 success: function (i) {
+                  var uploaded;
+                  try { uploaded = JSON.parse(i.data); } catch (_) { finish(); n.$tip('图片上传失败，请重试'); return; }
+                  if (uploaded.code !== 1 || !uploaded.data || !uploaded.data.file_path) { finish(); n.$tip(uploaded.msg || '图片上传失败，原头像已保留'); return; }
                   n.request("/member/editMember", {
-                    avatarUrl: JSON.parse(i.data).data.file_path,
+                    avatarUrl: uploaded.data.file_path,
                   }).then(function (i) {
-                    1 == i.data.code
-                      ? (n.getinit(), n.$tip(i.data.msg))
-                      : n.$tip(i.data.msg);
-                  });
+                    if (i.data.code !== 1) { finish(); n.$tip(i.data.msg || '头像保存失败'); return; }
+                    n.getinit().then(function () { finish(); n.$tip(n.userinfo.headimg === uploaded.data.file_path ? '头像已更新' : '头像未更新，请刷新后重试'); }, function () { finish(); n.$tip('头像已保存，请重新进入个人中心查看'); });
+                  }, function () { finish(); n.$tip('头像保存失败，请重试'); });
                 },
+                fail: function () { finish(); n.$tip('图片上传失败，请重试'); },
               });
             },
           });

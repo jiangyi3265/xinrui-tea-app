@@ -50,16 +50,27 @@ export default {
           logo_url: "",
           toExamine: "",
           pwdVisible: !1,
+          loginPending: false,
         };
       },
       onShow: function () {
         var e = this;
+        if (window.__H5_SERVER_MODE__ === "ruoyi") {
+          this.request("/app/index/getLoginPageInfo").then(function (response) {
+            if (response.data.code !== 1) return;
+            var config = response.data.data;
+            e.name = config.name || "";
+            e.toExamine = config.toExamine == null ? "" : config.toExamine;
+          }).catch(function () { /* Keep the current page title until the next visit. */ });
+          return;
+        }
         this.request("/index/getStoreInfo").then(function (i) {
           1 == i.data.code && (e.toExamine = i.data.data.toExamine);
         });
       },
       onLoad: function () {
         var e = this;
+        if (window.__H5_SERVER_MODE__ === "ruoyi") return;
         this.request("/index/getShareInfo").then(function (i) {
           1 == i.data.code &&
             ((e.logo_url = i.data.data.images), (e.name = i.data.data.name));
@@ -81,19 +92,27 @@ export default {
           this.chooseflag = !this.chooseflag;
         },
         login: function () {
-          var e = this;
-          this.chooseflag
-            ? this.request("/member/accountLogin", {
-                phone: this.phone,
-                password: this.password,
-              }).then(function (i) {
-                1 == i.data.code
-                  ? (e.$tip(i.data.msg),
-                    uni.setStorageSync("TOKEN", i.data.data.token),
-                    uni.reLaunch({ url: "/pages/index/index" }))
-                  : e.$tip(i.data.msg);
-              })
-            : this.$tip("请先同意《用户协议》");
+          if (this.loginPending) return;
+          if (!this.chooseflag) return this.$tip("请先同意《用户协议》");
+          var page = this;
+          page.loginPending = true;
+          return this.request("/member/accountLogin", {phone:this.phone, password:this.password})
+            .then(function (response) {
+              var result = response.data;
+              if (result.code != 1) {
+                page.loginPending = false;
+                return page.$tip(result.msg);
+              }
+              uni.setStorageSync("TOKEN", result.data.token);
+              page.$tip(result.msg);
+              uni.reLaunch({url:"/pages/index/index", fail:function () {
+                page.loginPending = false;
+                page.$tip("首页暂时无法打开，请重试");
+              }});
+            }).catch(function () {
+              page.loginPending = false;
+              page.$tip("登录请求未完成，请稍后重试");
+            });
         },
         toPage: function (e) {
           uni.navigateTo({ url: e });
@@ -303,7 +322,7 @@ export default {
                           },
                         },
                       },
-                      [e._v("登录")],
+                      [e._v(e.loginPending ? "登录中…" : "登录")],
                     ),
                     t(
                       "v-uni-view",

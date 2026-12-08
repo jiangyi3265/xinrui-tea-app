@@ -300,6 +300,13 @@ export default {
               ],
               1,
             ),
+            window.__H5_SERVER_MODE__ === "ruoyi"
+              ? i("button", {
+                  staticClass: "loot-settlement-entry",
+                  attrs: { type: "button", "aria-label": "场次结算" },
+                  on: { click: function () { uni.navigateTo({ url: "/pages/loot/sessionSettle" }); } },
+                }, [i("div", [i("strong", [t._v("场次结算")]), i("small", [t._v("查看应收应付、提交转账凭证")])]), i("span", { attrs: { "aria-hidden": "true" } }, [t._v("›")])])
+              : t._e(),
             i(
               "v-uni-view",
               { staticClass: "content loot-content" },
@@ -326,7 +333,7 @@ export default {
                                         t.lootNowSec ||
                                           e.time_list.time.new_time,
                                         e.time_list.time.end_time,
-                                        e.time_list.time.start_time,
+                                        e.time_list.time.preview_start_time ? Number(e.time_list.time.preview_start_time) + 60 * Number(e.time_list.time.preview_minutes || 0) : e.time_list.time.start_time,
                                         e.time_list.time.start_buy_time ||
                                           e.time_list.time.start_time,
                                         t.lootClickState(e),
@@ -355,7 +362,7 @@ export default {
                                             staticClass:
                                               "loot-session-title-text",
                                           },
-                                          [t._v("抢购")],
+                                          [t._v(e.time_list.title && e.time_list.title.ordinary_title_main || "抢购")],
                                         ),
                                         i("v-uni-view", {
                                           staticClass: "loot-deco-line",
@@ -590,7 +597,7 @@ export default {
                                               staticClass:
                                                 "loot-status-tag loot-status-tag-green",
                                             },
-                                            [t._v("开馆中")],
+                                            [t._v(t.lootNow(e) >= (Number(e.time_list.time.preview_start_time) || Number(e.time_list.time.start_time) - 60 * Number(e.time_list.time.preview_minutes || 0)) ? "预览中" : "未开放")],
                                           ),
                                   ],
                                   1,
@@ -667,7 +674,7 @@ export default {
               ],
               1,
             ),
-            i("Service", {
+            t.showser ? i("Service", {
               attrs: { showser: t.showser },
               on: {
                 hiddenxs: function (e) {
@@ -675,7 +682,7 @@ export default {
                     t.hiddenxs.apply(void 0, arguments));
                 },
               },
-            }),
+            }) : t._e(),
             i("v-uni-view", {
               staticStyle: { width: "1rpx", height: "88rpx" },
             }),
@@ -869,10 +876,7 @@ export default {
         return {
           showser: !1,
           dataList: [],
-          content_list: [],
           web_url: "",
-          banner_list: [],
-          bar_list: [],
           timestamp: 86300,
           list: [
             "寒雨连江夜入吴",
@@ -910,6 +914,11 @@ export default {
       },
       onShow: function () {
         var t = this;
+        if (typeof window !== "undefined" && window.__H5_SERVER_MODE__ === "ruoyi") {
+          this.getMorning(true);
+          this.startLootResyncTimer();
+          return;
+        }
         (this.open_init(),
           this.getMorning(),
           this.startLootResyncTimer(),
@@ -918,10 +927,7 @@ export default {
           }));
       },
       onLoad: function () {
-        ((this.allshow = !1),
-          this.getMidBar(),
-          this.getBannerList(),
-          this.getTitle());
+        this.allshow = !1;
       },
       onHide: function () {
         (this.stopLootNowTimer(), this.stopLootResyncTimer());
@@ -1044,15 +1050,19 @@ export default {
                 : "closed";
         },
         isPastDisplayedSessionEnd: function (t, e) {
+          var end = Number(t && t.end_time), now = Number(e);
+          if (!Number.isFinite(now)) return !1;
+          // Server epoch seconds are authoritative in every browser timezone.
+          if (Number.isFinite(end) && end > 0) return now > end;
           var i = t && t.start_end_time1;
-          if (!i || "string" !== typeof i || -1 === i.indexOf(":")) return !1;
+          if ("string" !== typeof i || !/^([01]\d|2[0-3]):([0-5]\d)$/.test(i)) return !1;
           var a = i.split(":").map(function (t) {
             return Number(t);
           });
-          if (!Number.isFinite(a[0]) || !Number.isFinite(a[1])) return !1;
-          var n = new Date(1e3 * Number(e)),
-            o = 60 * n.getHours() + n.getMinutes(),
-            r = 60 * a[0] + a[1];
+          // Legacy responses without epochs still express HH:mm in Beijing.
+          var n = new Date(1e3 * now + 8 * 60 * 60 * 1e3),
+            o = 3600 * n.getUTCHours() + 60 * n.getUTCMinutes() + n.getUTCSeconds(),
+            r = 3600 * a[0] + 60 * a[1];
           return o > r;
         },
         lootCountdownSeconds: function (t) {
@@ -1127,21 +1137,27 @@ export default {
               : (t.$tip(e.data.msg), (t.payflag = !1));
           });
         },
-        getMorning: function () {
+        getMorning: function (withSettings) {
           var t = this,
             e = Date.now();
           this.morningLoading ||
-            e - this.lastMorningAt < 800 ||
+            (!withSettings && e - this.lastMorningAt < 800) ||
             ((this.morningLoading = !0),
             (this.lastMorningAt = e),
             this.lootDelayTimers.forEach(function (t) {
               return clearTimeout(t);
             }),
             (this.lootDelayTimers = []),
-            this.request("/goods/getLootList")
+            (withSettings ? this.request("/app/goods/getHallBootstrap", {}) : this.request("/goods/getLootList"))
               .then(function (e) {
                 if (1 == e.data.code) {
-                  var i = e.data.data.list || [];
+                  var data = e.data.data;
+                  if (withSettings) {
+                    t.subscribe = data.subscribe || {};
+                    t.is_sign = data.notice.code === 1 ? data.notice.data.is_sign : 1;
+                    data = data.sessions;
+                  }
+                  var i = data.list || [];
                   t.dataList = i.map(function (t, e) {
                     return (
                       t.time_list.time.new_time < t.time_list.time.start_time &&
@@ -1193,13 +1209,6 @@ export default {
           var e = t;
           uni.navigateTo({ url: "/pages/loot/news_info/news_info?id=" + e });
         },
-        getTitle: function () {
-          var t = this;
-          this.request("/notice/getNotice").then(function (e) {
-            (console.log(e),
-              1 == e.data.code && (t.content_list = e.data.data));
-          });
-        },
         goPage: function (t, e, i) {
           10 == e && -1 == t.indexOf("http")
             ? -1 != t.indexOf("?type=1")
@@ -1207,27 +1216,15 @@ export default {
               : uni.navigateTo({ url: t })
             : (window.location.href = t);
         },
-        getBannerList: function () {
-          var t = this;
-          this.request("/index/getBannerList", { type: 1 }).then(function (e) {
-            1 == e.data.code && (t.banner_list = e.data.data);
-          });
-        },
-        getMidBar: function () {
-          var t = this;
-          this.request("/index/getNavLists", { type: 2 }).then(function (e) {
-            1 == e.data.code && (t.bar_list = e.data.data);
-          });
-        },
         isInSettleTimeRange: function (t, e, i) {
           if (!t || !e) return !1;
           var a = this.parseTimeTextToMinutes(t),
             n = this.parseTimeTextToMinutes(e);
           if (null == a || null == n) return !1;
           var o = new Date(
-              1e3 * Number(i || this.lootNowSec || Date.now() / 1e3),
+              1e3 * Number(i || this.lootNowSec || Date.now() / 1e3) + 8 * 60 * 60 * 1e3,
             ),
-            r = 60 * o.getHours() + o.getMinutes();
+            r = 60 * o.getUTCHours() + o.getUTCMinutes() + o.getUTCSeconds() / 60;
           return a <= n ? r >= a && r <= n : r >= a || r <= n;
         },
         parseTimeTextToMinutes: function (t) {
@@ -1251,6 +1248,10 @@ export default {
         },
         open_consignment: function (t, e, i, a, n, o, r, s, c, l) {
           var d = this;
+          if (window.__H5_SERVER_MODE__ === "ruoyi" && /^grab(?::[A-Za-z0-9_-]+)?$/.test(String(t)) && ("closed" === r || i > a)) {
+            uni.navigateTo({ url: "/pages/loot/sessionSettle?fid=" + t });
+            return;
+          }
           "closed" === r || i > a
             ? this.isInSettleTimeRange(c, l, i) &&
               uni.navigateTo({ url: "/pages/loot/sessionSettle?fid=" + t })
@@ -1262,7 +1263,8 @@ export default {
               (this.sessionStart = n),
               (this.sessionBuyStart = o || n),
               (this.previewMinutes = s),
-              this.request("/index/close_consignment").then(function (t) {
+              window.__H5_SERVER_MODE__ === "ruoyi" ? this.checkGrabEntry() :
+              this.request("/index/close_consignment", {session_id:d.id}).then(function (t) {
                 1 == t.data.code
                   ? 10 == t.data.data.value
                     ? d.goProduct()
@@ -1270,11 +1272,28 @@ export default {
                   : d.$tip(t.data.msg);
               }));
         },
+        checkGrabEntry: function () {
+          var page = this, sessionId = this.id;
+          return this.request("/app/goods/checkGrabEntry", {session_id:sessionId}).then(function (response) {
+            if (sessionId !== page.id) return;
+            var result = response.data;
+            if (result.code !== 1) { page.$tip(result.msg); return; }
+            var business = result.data.business;
+            if (business.code !== 1) { page.$tip(business.msg); return; }
+            if (Number(business.data.value) !== 10) { page.$tip("非营业时间~"); return; }
+            page.openVerifiedGoods(result.data.identity);
+          });
+        },
         goProduct: function () {
           var t = this;
           this.request("/certification/getIsRealName").then(function (e) {
-            (-500 == e.data.code && (t.showLogin = !0),
-              1 == e.data.code
+            t.openVerifiedGoods(e.data);
+          });
+        },
+        openVerifiedGoods: function (identity) {
+          var t = this;
+          (-500 == identity.code && (t.showLogin = !0),
+              1 == identity.code
                 ? uni.navigateTo({
                     url:
                       "/pages/loot/listProduct?fid=" +
@@ -1286,8 +1305,7 @@ export default {
                       "&session_buy_start=" +
                       (t.sessionBuyStart || ""),
                   })
-                : uni.showToast({ title: e.data.msg, icon: "none" }));
-          });
+                : uni.showToast({ title: identity.msg, icon: "none" }));
         },
         loginhidden: function (t) {
           this.showLogin = t;

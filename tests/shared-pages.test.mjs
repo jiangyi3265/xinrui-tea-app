@@ -14,12 +14,104 @@ import passwordModules from '../src/pages/pages-personal-passwordtow.js';
 import lootListModules from '../src/pages/pages-loot-listProduct.js';
 import lootDetailModules from '../src/pages/pages-loot-lootdet.js';
 import lootModules from '../src/pages/pages-loot-loot.js';
+import homeModules from '../src/pages/pages-index-index.js';
+import { lootTime, scheduleDefaults } from '../server/schedule.mjs';
 
 function component(modules,key) {
   const exports={};
   modules[key]({},exports,id=>id==='4ea4' ? value=>({default:value}) : {});
   return exports.default;
 }
+
+function homepage() {
+  const exports = {};
+  homeModules['0d9b']({}, exports, id => id === '4ea4' ? value => ({default: value}) : id === 'ade3' ? (obj, key, value) => { obj[key] = value; return obj; } : {});
+  return exports.default;
+}
+
+test('home shares one bootstrap request, retries after a failed load and refreshes the chosen category on return', async () => {
+  const previousWindow = globalThis.window, previousUni = globalThis.uni;
+  globalThis.window = {__H5_SERVER_MODE__: 'ruoyi'};
+  globalThis.uni = {hideTabBar() {}, setNavigationBarTitle() {}, stopPullDownRefresh() {}};
+  try {
+    const page = homepage(), requests = [];
+    let failHome = true;
+    const state = {...page.data(), ...page.methods, request: async (route, params) => {
+      requests.push({route, params});
+      let data;
+      if (route === '/app/index/getHomeBootstrap') {
+        if (failHome) throw Error('temporarily unavailable');
+        data = {store:{name:'测试商城'},banner:[], categories:{categoryList: [{category_id: 0}, {category_id: 17}]}, goods:{list:{data:[{goods_id:1}]}}};
+      } else if (route === '/category/getCategoryGoodsList') data = {list: {data: [{goods_id: 1}]}};
+      else if (route === '/index/getStoreInfo') data = {name: '测试商城'};
+      else if (route === '/index/getBannerList') data = [];
+      else throw Error('unexpected homepage request ' + route);
+      return {data: {code: 1, data}};
+    }};
+    const all = route => requests.filter(call => call.route === route);
+    page.onLoad.call(state);
+    page.onShow.call(state);
+    page.onPullDownRefresh.call(state);
+    await new Promise(setImmediate);
+    assert.equal(requests.length, 1);
+    assert.equal(state.loadStatus, 'more');
+
+    failHome = false;
+    page.onPullDownRefresh.call(state);
+    await new Promise(setImmediate);
+    assert.equal(state.lists.length, 2);
+    assert.equal(state.listData[0].goods_id, 1);
+    assert.equal(state.good_name, '测试商城');
+    state.dd({currentTarget: {dataset: {id: 17, current: 1}}});
+    await new Promise(setImmediate);
+    page.onShow.call(state);
+    await new Promise(setImmediate);
+    assert.deepEqual(all('/category/getCategoryGoodsList').map(call => call.params.category_id), [17, 17]);
+    assert.equal(all('/app/index/getHomeBootstrap').length, 2);
+  } finally { globalThis.window = previousWindow; globalThis.uni = previousUni; }
+});
+
+test('H5 homepage ignores delayed results from an earlier refresh or category instead of restoring old resale prices', async () => {
+  const previousWindow = globalThis.window; globalThis.window = { __H5_SERVER_MODE__: 'ruoyi' };
+  try {
+    const page = homepage(), pending = [];
+    const instance = { ...page.data(), ...page.methods, request: (_route, params) => new Promise(resolve => pending.push({ params, resolve })) };
+    instance.restData(); instance.category_id = 2; instance.restData();
+    const reply = (name, price) => ({ data: { code: 1, data: { list: { current_page: 1, last_page: 1, data: [{ goods_name: name, goods_min_price: price }] } } } });
+    pending[1].resolve(reply('最新寄售茶', '120.00')); await new Promise(setImmediate);
+    pending[0].resolve(reply('旧分类旧价格', '103.00')); await new Promise(setImmediate);
+    assert.deepEqual(instance.listData, [{ goods_name: '最新寄售茶', goods_min_price: '120.00' }]);
+    assert.deepEqual(pending.map(x => x.params.category_id), [0, 2]);
+  } finally { globalThis.window = previousWindow; }
+});
+
+test('H5 consignment grab recovers a lost success response with the original request, without quoting sold stock or charging twice', async () => {
+  const priorWindow = globalThis.window, priorUni = globalThis.uni;
+  globalThis.window = { __H5_SERVER_MODE__: 'ruoyi' };
+  const calls = [], navigations = [], tips = []; let purchased = false, charges = 0;
+  globalThis.uni = { showModal: options => options.success({ confirm: true }), navigateTo: ({ url }) => navigations.push(url) };
+  try {
+    const page = component(lootDetailModules, 'e9ec');
+    const instance = { ...page.data(), ...page.methods, id: 7, order_id: 80, grabSessionId:'afternoon', detail: { source: 'consignment' }, $tip: message => tips.push(message), refreshAuctionDetail: () => {},
+      request: async (route, params) => {
+        calls.push([route, structuredClone(params)]);
+        if (route === '/order/getServiceCharge') {assert.equal(params.session_id,'afternoon');return { data: purchased ? { code: 0, msg: '寄售商品不再出售' } : { code: 1, data: { goods_price: '120.00', e_price: '2.40', session_id:'afternoon' } } }};
+        assert.equal(route, '/order/toAddOrder');
+        if (!purchased) { purchased = true; charges++; throw Error('server committed, response lost'); }
+        assert.deepEqual(params, calls.find(x => x[0] === '/order/toAddOrder')[1]);
+        assert.equal(params.session_id,'afternoon');return { data: { code: 1, data: { order_id: 90,session_id:'afternoon' } } };
+      } };
+    instance.paymoney(); await new Promise(setImmediate);
+    assert.equal(instance.grabSubmitting, false); assert.match(tips[0], /未确认/);
+    const pendingLabel = instance.auctionButtonText();
+    instance.paymoney(); instance.paymoney(); await new Promise(setImmediate);
+    assert.deepEqual(navigations, ['/pages/loot/sessionSettle?session_id=afternoon']);
+    assert.match(pendingLabel, /查询/);
+    assert.equal(charges, 1); assert.equal(instance.grabRequestId, '');
+    assert.equal(calls.filter(x => x[0] === '/order/getServiceCharge').length, 1);
+    assert.equal(calls.filter(x => x[0] === '/order/toAddOrder').length, 2);
+  } finally { globalThis.window = priorWindow; globalThis.uni = priorUni; }
+});
 
 test('H5 component mock: resume points order uses original order and password dialog, never creates another order',async()=>{
   const page=component(checkoutModules,'16fc');
@@ -40,16 +132,15 @@ test('H5 component mock: resume points order uses original order and password di
 });
 
 test('H5 request mock: ordinary requests do not close caller loading and preserve transport errors',async()=>{
-  const prior=globalThis.uni; const exported={}; let hidden=0; let result=[null,{data:{code:1}}];
+  const prior=globalThis.uni; const exported={}; let hidden=0; let result={statusCode:200,data:{code:1}};
   const transport=new Error('offline');
-  globalThis.uni={getStorageSync:()=>'',hideLoading:()=>hidden++,stopPullDownRefresh:()=>{},request:()=>result instanceof Error ? Promise.reject(result) : Promise.resolve(result)};
+  globalThis.uni={getStorageSync:()=>'',hideLoading:()=>hidden++,stopPullDownRefresh:()=>{},request:options=>{if(result instanceof Error)options.fail(result);else options.success(result);return {abort(){}}}};
   applicationModules['6879']({},exported,id=>id==='4ea4' ? value=>({default:value}) : id==='3835' ? value=>value : {url:'http://local-test/app'});
   try {
     assert.equal((await exported.default('/order/detail')).data.code,1);
     assert.equal(hidden,0);
-    result=[transport,null]; await assert.rejects(exported.default('/order/detail'),e=>e===transport);
     result=transport; await assert.rejects(exported.default('/order/detail'),e=>e===transport);
-    result=[null,{data:'Not found'}]; await assert.rejects(exported.default('/order/remindShipment'),/响应格式/);
+    result={statusCode:200,data:'Not found'}; await assert.rejects(exported.default('/order/remindShipment'),/响应格式/);
     assert.equal(hidden,0);
   } finally { globalThis.uni=prior; }
 });
@@ -64,7 +155,10 @@ test('H5 remote adapter mock: shipment reminder uses Java for fetch and XHR, ass
   await context.window.fetch('/h5/static/logo.png');
   await context.window.fetch('https://external.invalid/order/remindShipment');
   await context.window.fetch('/member/logout');
-  assert.deepEqual(calls,['http://127.0.0.1:8080/app/order/remindShipment','http://127.0.0.1:8080/app/order/remindShipment?order_id=123','/h5/static/logo.png','https://external.invalid/order/remindShipment','http://127.0.0.1:8080/app/member/logout']);
+  await context.window.fetch('/app/index/getHomeBootstrap');
+  new XHR().open('POST','/app/goods/getHallBootstrap');
+  await context.window.fetch('/app/goods/checkGrabEntry?session_id=grab');
+  assert.deepEqual(calls,['http://127.0.0.1:8080/app/order/remindShipment','http://127.0.0.1:8080/app/order/remindShipment?order_id=123','/h5/static/logo.png','https://external.invalid/order/remindShipment','http://127.0.0.1:8080/app/member/logout','http://127.0.0.1:8080/app/index/getHomeBootstrap','http://127.0.0.1:8080/app/goods/getHallBootstrap','http://127.0.0.1:8080/app/goods/checkGrabEntry?session_id=grab']);
 });
 
 test('H5 account mock: logout waits for server revocation; password change clears credentials and returns to login',async()=>{
@@ -184,4 +278,91 @@ test('H5 countdown mock: fractional epoch seconds stay seconds and timers stop o
     const old=vm.countdownTimer; vm.gogogo(); assert.ok(cleared.includes(old));
     const pending=vm.countdownTimer;page.beforeDestroy.call(vm);assert.ok(cleared.includes(pending));
   } finally {globalThis.setTimeout=priorSet;globalThis.clearTimeout=priorClear;}
+});
+
+test('opening the grab hall requests its visible information and mounts support when opened', async () => {
+  const key = Object.keys(lootModules).find(key => lootModules[key].toString().includes('lootSessionState: function'));
+  const page = component(lootModules, key);
+  const replies = {
+    '/member/getNotice': {is_sign: 0}, '/goods/getLootList': {list: []},
+    '/index/getSubscribeSetting': {is_open: 1}
+  };
+  const requests = [];
+  const hall = {...page.data(), ...page.methods, startLootNowTimer(){}, startLootResyncTimer(){},
+    request: async route => {
+      requests.push(route);
+      assert.ok(Object.hasOwn(replies,route),route);
+      return {data:{code:1, data:replies[route]}};
+    }
+  };
+  page.onLoad.call(hall);
+  page.onShow.call(hall);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests.sort(), Object.keys(replies).sort());
+  assert.equal(hall.is_sign, 0);
+  assert.equal(hall.subscribe.is_open, 1);
+  assert.equal(hall.allshow, true);
+
+  const templateKey = Object.keys(lootModules).find(key => lootModules[key].toString().includes('wrap loot-wrap'));
+  const exports = {}, load = () => ({});
+  load.d = (target, name, get) => Object.defineProperty(target, name, {get});
+  lootModules[templateKey]({}, exports, load);
+  const tags = [];
+  const previousWindow = globalThis.window;
+  try {
+    globalThis.window = {__H5_SERVER_MODE__:'ruoyi'};
+    Object.assign(hall, {_self:{_c:tag=>{tags.push(tag);}}, _v:String, _s:String, _e(){}, _l:(list,fn)=>list.map(fn)});
+    exports.b.call(hall);
+    assert.ok(tags.includes('Footer'));
+    assert.ok(!tags.includes('Service'));
+    tags.length = 0;
+    hall.showser = true;
+    exports.b.call(hall);
+    assert.ok(tags.includes('Service'));
+  } finally {
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test('H5 grab countdown in New York follows Beijing member opening and epoch closing times',()=>{
+  const previousTZ = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    const key = Object.keys(lootModules).find(key => lootModules[key].toString().includes('lootSessionState: function'));
+    const page = component(lootModules, key);
+    const seconds = value => Date.parse(value + '+08:00') / 1000;
+    const opening = seconds('2026-10-04T09:25:00');
+    assert.equal(new Date(opening * 1000).getHours(), 21, 'exercise an actual non-Beijing browser clock');
+    const instance = { ...page.methods, lootNowSec: opening - 1 };
+    const scene = member => ({ time_list: { time: lootTime({...scheduleDefaults,grabSunday:true}, false, opening * 1000, member) } });
+    const early = scene({ advanceMinutes: 5 }), ordinary = scene({ advanceMinutes: 0 });
+    assert.equal(instance.lootSessionState(early), 'not_open');
+    assert.equal(instance.lootCountdownSeconds(early), 1);
+    instance.lootNowSec = opening;
+    assert.equal(instance.lootSessionState(early), 'open');
+    assert.equal(instance.lootCountdownSeconds(early), 600);
+    assert.equal(instance.lootSessionState(ordinary), 'not_open');
+    assert.equal(instance.lootCountdownSeconds(ordinary), 300);
+    instance.lootNowSec = seconds('2026-10-04T09:30:00');
+    assert.equal(instance.lootSessionState(ordinary), 'open');
+    instance.lootNowSec = seconds('2026-10-04T09:35:00');
+    assert.equal(instance.lootSessionState(early), 'open');
+    assert.equal(instance.lootCountdownSeconds(early), 0);
+    instance.lootNowSec += 1;
+    assert.equal(instance.lootSessionState(early), 'closed');
+    const legacy = { start_end_time1: '09:35' };
+    assert.equal(instance.isPastDisplayedSessionEnd(legacy, opening), false);
+    assert.equal(instance.isPastDisplayedSessionEnd(legacy, instance.lootNowSec), true);
+    assert.equal(instance.isPastDisplayedSessionEnd({ ...early.time_list.time, start_end_time1: '00:01' }, opening), false, 'epoch takes precedence over display text');
+    assert.equal(instance.isInSettleTimeRange('09:35', '10:00', seconds('2026-10-04T09:34:59')), false);
+    assert.equal(instance.isInSettleTimeRange('09:35', '10:00', seconds('2026-10-04T09:35:00')), true);
+    assert.equal(instance.isInSettleTimeRange('09:35', '10:00', seconds('2026-10-04T10:00:00')), true);
+    assert.equal(instance.isInSettleTimeRange('09:35', '10:00', seconds('2026-10-04T10:00:01')), false);
+    assert.equal(instance.isInSettleTimeRange('23:55', '00:05', seconds('2026-10-05T00:00:00')), true);
+    assert.equal(instance.isInSettleTimeRange('23:55', '00:05', seconds('2026-10-05T00:05:01')), false);
+  } finally {
+    if (previousTZ === undefined) delete process.env.TZ;
+    else process.env.TZ = previousTZ;
+  }
 });

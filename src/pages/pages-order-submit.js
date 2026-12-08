@@ -735,6 +735,10 @@ export default {
               s = o.find(function(g){return String(g.order_id)===String(n.order_id);}) || o[0] || {},
               c = i.pay || n.pay || {},
               u = i.user || n.user || {};
+            if (window.__H5_SERVER_MODE__ === "ruoyi" && n.offlineTradeId) {
+              uni.redirectTo({ url: "/pages/loot/sessionSettle?date=" + encodeURIComponent(n.businessDate || "") });
+              return;
+            }
             ((t.data = {
               address: n.address || null,
               goodsInfo: {

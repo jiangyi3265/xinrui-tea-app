@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { LoginProofs } from '../server/login-proofs.mjs';
+import { createMemoryStore, passwordHash } from '../server/store.mjs';
+import { loginMember } from '../server/members.mjs';
+
+test('login preparation binds a single attempt to the account and current credential', async () => {
+  const input = { phone:'13000000000', password:'006142' };
+  const member = {member_id:17, phone:input.phone, passwordHash:passwordHash(input.password)};
+  let now = 0;
+  const proofs = new LoginProofs(() => now);
+  const prepare = () => proofs.prepare(input, member);
+  const handle = await prepare();
+  assert.match(handle, /^[a-f0-9]{64}$/);
+  const verified = proofs.consume(handle, input, member);
+  assert.equal(verified(input.password, member.passwordHash),true);
+  assert.equal(proofs.consume(handle, input, member), undefined);
+  assert.equal(verified('incorrect', member.passwordHash),false);
+  assert.equal(proofs.consume(await prepare(), {...input,phone:'13000000001'}, member), undefined);
+  assert.equal(proofs.consume(await prepare(), {...input,password:'incorrect'}, member), undefined);
+  assert.equal(proofs.consume(await prepare(), input, {...member,member_id:18}), undefined);
+  assert.equal(proofs.consume(await prepare(), input, {...member,passwordHash:passwordHash('021103')}), undefined);
+  const expired = await prepare();
+  now = 30000;
+  assert.equal(proofs.consume(expired,input,member), undefined);
+  const bad = {...input,password:'incorrect'};
+  const failed = await proofs.prepare(bad, member);
+  assert.match(failed, /^[a-f0-9]{64}$/);
+  assert.equal(proofs.consume(failed, bad, member)(bad.password, member.passwordHash),false);
+});
+
+test('successful preparation issues no session and retains the locked account checks', async () => {
+  const input = { phone:'13100000000', password:'old-login' };
+  const member = {member_id:17,phone:input.phone,passwordHash:passwordHash(input.password)};
+  const state = {users:[member],sessions:{}};
+  const store = createMemoryStore(state,()=>{},'shared');
+  const proofs = new LoginProofs();
+  const handle = await proofs.prepare(input,member);
+  assert.deepEqual(state.sessions,{});
+  store.checkLoginPassword = proofs.consume(handle,input,member);
+  member.status = '1';
+  assert.equal(loginMember(store,input).code,0);
+  member.status = '0'; member.deletedAt = 'today';
+  assert.equal(loginMember(store,input).code,0);
+  assert.deepEqual(state.sessions,{});
+  delete member.deletedAt;
+  const result = loginMember(store,input);
+  assert.equal(result.code,1);
+  assert.deepEqual(Object.keys(state.sessions),[result.data.token]);
+});

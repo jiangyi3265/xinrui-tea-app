@@ -99,40 +99,31 @@ export default {
           pageInfo: { current_page: 1, per_page: 10, last_page: 1, total: 0 },
           category_id: 0,
           lists: [],
+          categoriesLoading: false,
           listData: [],
           current: 0,
-          navlist: [],
           web_url: "",
           type: 0,
-          ptlist: [],
-          rmlist: [],
-          goodlist: [],
           search: "",
           good_name: "",
           banner: [],
           swiperCurrent: 0,
           typeShow: !1,
+          goodsLoadVersion: 0,
+          homeRequestVersion: -1,
         };
       },
       onShow: function () {
         var t = this;
+        if (window.__H5_SERVER_MODE__ === "ruoyi" && !Number(this.category_id)) {
+          uni.hideTabBar();
+          this.typeShow = false;
+          this.loadHome();
+          return;
+        }
+        if (!this.lists.length) this.getBar();
+        else if (window.__H5_SERVER_MODE__ === "ruoyi") this.restData();
         (uni.hideTabBar(),
-          this.request("/index/getNavLists", { type: 1 }).then(function (e) {
-            1 == e.data.code && (t.navlist = e.data.data);
-          }),
-          this.request("/team/getIsCollageList").then(function (e) {
-            1 == e.data.code && (t.ptlist = e.data.data);
-          }),
-          this.request("/team/getTypesList", { id: 1, page: 1 }).then(
-            function (e) {
-              1 == e.data.code && (t.rmlist = e.data.data.list.data);
-            },
-          ),
-          this.request("/score/getScoreShopList", { page: 1 }).then(
-            function (e) {
-              1 == e.data.code && (t.goodlist = e.data.data.list.data);
-            },
-          ),
           this.request("/index/getStoreInfo").then(function (e) {
             1 == e.data.code &&
               ((t.good_name = e.data.data.name),
@@ -142,44 +133,76 @@ export default {
       },
       onLoad: function () {
         var t = this;
+        if (window.__H5_SERVER_MODE__ === "ruoyi") return;
         ((this.list = []),
           (this.page = 1),
-          this.getBar(),
           this.request("/index/getBannerList", { type: 2 }).then(function (e) {
-            1 == e.data.code && (t.banner = e.data.data);
+            1 == e.data.code && (t.banner = Array.isArray(e.data.data) ? e.data.data : []);
           }));
       },
       onReachBottom: function () {
-        "noMore" != this.loadStatus &&
-          (this.pageInfo.current_page++,
-          (this.loadStatus = "loading"),
-          this.getData());
+        // Two featured cards plus ten more products; no infinite home feed.
       },
       onPullDownRefresh: function () {
-        this.restData();
+        if (window.__H5_SERVER_MODE__ === "ruoyi" && !Number(this.category_id)) this.loadHome();
+        else if (!this.lists.length) this.getBar();
+        else this.restData();
       },
       methods: (0, n.default)(
         (0, n.default)(
           {
+            loadHome: function () {
+              if (this.homeRequestVersion === this.goodsLoadVersion) return;
+              var page = this, version = ++this.goodsLoadVersion;
+              page.homeRequestVersion = version;
+              page.loadStatus = "loading";
+              return page.request("/app/index/getHomeBootstrap", {}).then(function (response) {
+                if (version !== page.goodsLoadVersion) return;
+                if (response.data.code !== 1) { page.loadStatus = "more"; return; }
+                var home = response.data.data;
+                page.lists = home.categories.categoryList;
+                page.banner = home.banner;
+                page.good_name = home.store.name;
+                uni.setNavigationBarTitle({ title: page.good_name });
+                page.showHomeGoods(home.goods.list.data);
+              }).catch(function () {
+                if (version === page.goodsLoadVersion) page.loadStatus = "more";
+              }).finally(function () {
+                if (page.homeRequestVersion === version) page.homeRequestVersion = -1;
+                uni.stopPullDownRefresh();
+              });
+            },
+            showHomeGoods: function (rows) {
+              this.listData = rows.slice(0, 12);
+              this.pageInfo = { current_page: 1, per_page: 12, last_page: 1, total: this.listData.length };
+              this.loadStatus = "noMore";
+              this.showAll = true;
+            },
             hiddenxs: function (t) {
               this.showser = t;
             },
             restData: function () {
-              ((this.listData = []),
+              ((this.goodsLoadVersion++),
+                (this.listData = []),
                 (this.pageInfo.current_page = 1),
                 (this.loadStatus = "more"),
                 this.getData());
             },
             getBar: function () {
-              var t = this;
-              this.request("/goods/getCategory", { type: 2 }).then(
-                function (e) {
-                  1 == e.data.code &&
-                    ((t.lists = e.data.data.categoryList),
-                    (t.category_id = e.data.data.categoryList[0].category_id),
-                    t.restData());
-                },
-              );
+              if (this.categoriesLoading) return;
+              this.categoriesLoading = true;
+              var t = this, version = this.goodsLoadVersion;
+              return this.request("/goods/getCategory", { type: 2 }).then(function (e) {
+                if (e.data.code === 1 && Array.isArray(e.data.data.categoryList)) {
+                  t.lists = e.data.data.categoryList;
+                  if (t.lists.length && version === t.goodsLoadVersion) t.category_id = t.lists[0].category_id;
+                }
+              }, function () {
+                // Load the current category and retry the categories on the next visit or refresh.
+              }).finally(function () {
+                t.categoriesLoading = false;
+                if (version === t.goodsLoadVersion) t.restData();
+              });
             },
             searchBtn: function (t) {
               var e = t.target.value;
@@ -194,28 +217,20 @@ export default {
               this.swiperCurrent = t.detail.current;
             },
             getData: function () {
-              var t = this;
-              t.request("/category/getCategoryGoodsList", {
+              var t = this, version = t.goodsLoadVersion;
+              t.loadStatus = "loading";
+              return t.request("/category/getCategoryGoodsList", {
                 category_id: t.category_id,
-                page: parseInt(t.pageInfo.current_page),
+                page: 1,
+                limit: 12,
+                homepage: 1,
                 product_types: 2,
+                marketplace: window.__H5_SERVER_MODE__ === "ruoyi" ? 1 : 0,
               }).then(function (e) {
-                1 == e.data.code &&
-                  (0 == e.data.data.list.data.length
-                    ? (t.loadStatus = "noMore")
-                    : (e.data.data.list.current_page >=
-                      e.data.data.list.last_page
-                        ? (t.loadStatus = "noMore")
-                        : (t.loadStatus = "more"),
-                      1 == parseInt(t.pageInfo.current_page)
-                        ? (t.listData = e.data.data.list.data)
-                        : (t.listData = t.listData.concat(
-                            e.data.data.list.data,
-                          )),
-                      console.log(t.listData),
-                      (t.pageInfo = e.data.data.list),
-                      (t.showAll = !0)));
-              });
+                if (version !== t.goodsLoadVersion) return;
+                if (e.data.code !== 1) { t.loadStatus = "more"; return; }
+                t.showHomeGoods(e.data.data.list.data);
+              }).catch(function () { if (version === t.goodsLoadVersion) t.loadStatus = "more"; });
             },
             dd: function (t) {
               ((this.current = t.currentTarget.dataset.current),
@@ -226,6 +241,7 @@ export default {
               uni.navigateTo({ url: t });
             },
             lunboimg: function (t, e, i) {
+              if (!t) return;
               10 == e && -1 == t.indexOf("http")
                 ? -1 != t.indexOf("?type=1")
                   ? uni.switchTab({ url: t })
@@ -250,17 +266,25 @@ export default {
         appUpdate: d.default,
       },
       computed: {
+        displayBanners: function () {
+          var configured = this.banner
+            .filter(function (item) { return item && (item.fileh5_path || item.file_path); })
+            .map(function (item) { return Object.assign({}, item, { fileh5_path: item.fileh5_path || item.file_path }); });
+          // Operator-configured banners take priority. Reuse the bundled tea
+          // photography when no homepage banners have been configured yet.
+          return configured.length ? configured : [
+            { id: "tea-home-1", fileh5_path: "/h5/static/catalog/6032093766000863.jpg", title: "慢享一杯红茶", link_url: "" },
+            { id: "tea-home-2", fileh5_path: "/h5/static/catalog/b699967527ec29e4.jpg", title: "红茶茶汤与茶叶", link_url: "" },
+          ];
+        },
         displayTitle: function () {
           return this.good_name;
         },
         listFeatured: function () {
-          if (!this.listData.length) return [];
-          var t = Math.max(1, Math.ceil(this.listData.length / 2));
-          return this.listData.slice(0, t);
+          return this.listData.slice(0, 2);
         },
         listMore: function () {
-          var t = Math.max(1, Math.ceil(this.listData.length / 2));
-          return this.listData.slice(t);
+          return this.listData.slice(2, 12);
         },
       },
     };
@@ -658,11 +682,11 @@ export default {
                           },
                         },
                       },
-                      t._l(t.banner, function (e) {
+                      t._l(t.displayBanners, function (e, index) {
                         return a(
                           "v-uni-swiper-item",
                           {
-                            key: e.goods_id,
+                            key: e.id || e.goods_id || index,
                             on: {
                               click: function (i) {
                                 ((arguments[0] = i = t.$handleEvent(i)),
@@ -673,7 +697,7 @@ export default {
                           [
                             a("v-uni-image", {
                               staticClass: "banner-img",
-                              attrs: { src: e.fileh5_path, mode: "aspectFill" },
+                              attrs: { src: e.fileh5_path, mode: "aspectFit", "aria-label": e.title || "茶叶展示" },
                             }),
                           ],
                           1,
@@ -681,11 +705,11 @@ export default {
                       }),
                       1,
                     ),
-                    t.banner.length
+                    t.displayBanners.length
                       ? a(
                           "v-uni-view",
                           { staticClass: "banner-indicator-pill" },
-                          t._l(t.banner, function (e, i) {
+                          t._l(t.displayBanners, function (e, i) {
                             return a("v-uni-view", {
                               key: i,
                               staticClass: "banner-dot",
@@ -723,7 +747,7 @@ export default {
                 t.listFeatured.length
                   ? a(
                       "v-uni-view",
-                      { staticClass: "goods-section" },
+                      { staticClass: "goods-section featured-section" },
                       [
                         a(
                           "v-uni-view",
@@ -744,14 +768,13 @@ export default {
                           return a(
                             "v-uni-view",
                             {
-                              key: "f-" + e.goods_id,
+                              key: "f-" + e.goods_id + "-" + (e.order_id || 0),
                               staticClass: "goods-card",
                               on: {
                                 click: function (i) {
                                   ((arguments[0] = i = t.$handleEvent(i)),
                                     t.toPage(
-                                      "/pages/classify/goodsdet?id=" +
-                                        e.goods_id,
+                                      e.source === "consignment" ? "/pages/loot/lootdet?id=" + e.goods_id + "&order_id=" + e.order_id : "/pages/classify/goodsdet?id=" + e.goods_id,
                                     ));
                                 },
                               },
@@ -796,7 +819,7 @@ export default {
                                         { staticClass: "goods-card-price" },
                                         [
                                           t._v(
-                                            "¥" + t._s(e.spec[0].goods_price),
+                                            "¥" + t._s(e.goods_min_price || e.spec[0].goods_price),
                                           ),
                                         ],
                                       )
@@ -836,14 +859,13 @@ export default {
                           return a(
                             "v-uni-view",
                             {
-                              key: "m-" + e.goods_id,
+                              key: "m-" + e.goods_id + "-" + (e.order_id || 0),
                               staticClass: "goods-card",
                               on: {
                                 click: function (i) {
                                   ((arguments[0] = i = t.$handleEvent(i)),
                                     t.toPage(
-                                      "/pages/classify/goodsdet?id=" +
-                                        e.goods_id,
+                                      e.source === "consignment" ? "/pages/loot/lootdet?id=" + e.goods_id + "&order_id=" + e.order_id : "/pages/classify/goodsdet?id=" + e.goods_id,
                                     ));
                                 },
                               },
@@ -888,7 +910,7 @@ export default {
                                         { staticClass: "goods-card-price" },
                                         [
                                           t._v(
-                                            "¥" + t._s(e.spec[0].goods_price),
+                                            "¥" + t._s(e.goods_min_price || e.spec[0].goods_price),
                                           ),
                                         ],
                                       )
@@ -928,7 +950,7 @@ export default {
               ],
               1,
             ),
-            a("Service", {
+            t.showser ? a("Service", {
               attrs: { showser: t.showser },
               on: {
                 hiddenxs: function (e) {
@@ -936,7 +958,7 @@ export default {
                     t.hiddenxs.apply(void 0, arguments));
                 },
               },
-            }),
+            }) : t._e(),
             a("Footer", { attrs: { selected: "首页" } }),
           ],
           1,
@@ -974,7 +996,7 @@ export default {
       t.i,
       '@charset "UTF-8";\n/**\n * 这里是uni-app内置的常用样式变量\n *\n * uni-app 官方扩展插件及插件市场（https://ext.dcloud.net.cn）上很多三方插件均使用了这些样式变量\n * 如果你是插件开发者，建议你使用scss预处理，并在插件代码中直接使用这些变量（无需 import 这个文件），方便用户通过搭积木的方式开发整体风格一致的App\n *\n */\n/**\n * 如果你是App开发者（插件使用者），你可以通过修改这些变量来定制自己的插件主题，实现自定义主题功能\n *\n * 如果你的项目同样使用了scss预处理，你也可以直接在你的 scss 代码中使用如下变量，同时无需 import 这个文件\n */\n/* 颜色变量 */\n/* 行为相关颜色 */\n/* 文字基本颜色 */\n/* 背景颜色 */\n/* 边框颜色 */\n/* 尺寸变量 */\n/* 文字尺寸 */\n/* 图片尺寸 */\n/* Border Radius */\n/* 水平间距 */\n/* 垂直间距 */\n/* 透明度 */\n/* 文章场景相关 */.contentlist[data-v-4acb91f4]{padding:0 3%}.contentlist .every[data-v-4acb91f4]{margin-top:%?36?%}.contentlist .every .box_top > uni-image[data-v-4acb91f4]{float:left;width:%?300?%;height:%?300?%;border-radius:%?10?%}.contentlist .every .box_top > uni-view[data-v-4acb91f4]{float:left;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;-webkit-box-pack:justify;-webkit-justify-content:space-between;justify-content:space-between;height:%?300?%;width:calc(100% - %?320?%);margin-left:%?20?%}.contentlist .every .box_top > uni-view .title[data-v-4acb91f4]{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;\n  /*! autoprefixer: off */-webkit-box-orient:vertical;\n  /* autoprefixer: on */line-height:%?44?%;margin-top:%?10?%;height:%?84?%;font-size:%?28?%}.contentlist .every .box_top > uni-view .box_bottom[data-v-4acb91f4]{position:relative;\ntop:10%;\nwidth:100%;height:%?94?%;background-image:url(' +
         r +
-        ');background-size:100% 100%}.contentlist .every .box_top > uni-view .box_bottom .nopin[data-v-4acb91f4]{position:absolute;background:#ff5a2b;border-radius:%?100?%;top:-30%;font-size:%?20?%;color:#fff;padding:%?4?% %?14?%;margin-left:%?20?%}.contentlist .every .box_top > uni-view .box_bottom .nopin[data-v-4acb91f4]::before{content:"";position:absolute;left:20%;bottom:%?-5?%;width:%?10?%;height:%?10?%;border:%?2?% solid #ff5a2b;-webkit-transform:rotate(135deg);transform:rotate(135deg);border-left:none;border-bottom:none;background:#ff5a2b}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view[data-v-4acb91f4]{float:left;height:100%;padding:%?10?% 0;box-sizing:border-box}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view[data-v-4acb91f4]:first-of-type{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;-webkit-justify-content:space-around;justify-content:space-around;width:51%;padding-left:%?10?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view uni-text[data-v-4acb91f4]{color:#af6511}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view[data-v-4acb91f4]:first-of-type{margin-top:%?-6?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type uni-text[data-v-4acb91f4]{font-weight:800;font-size:%?20?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type > uni-text[data-v-4acb91f4]:first-of-type{font-size:%?26?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type > uni-text:first-of-type uni-text[data-v-4acb91f4]{font-size:%?34?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type > uni-text[data-v-4acb91f4]:last-of-type{position:relative;top:%?-4?%;margin-left:%?6?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view[data-v-4acb91f4]:last-of-type{color:#af6511;opacity:.44;font-size:%?22?%;margin-top:%?-4?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:last-of-type uni-text[data-v-4acb91f4]{opacity:.44;font-size:%?22?%;text-decoration:line-through}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view[data-v-4acb91f4]:nth-of-type(2){width:49%;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;-webkit-justify-content:space-around;justify-content:space-around}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:nth-of-type(2) uni-view[data-v-4acb91f4]{color:#fff;text-align:center;font-size:%?22?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:nth-of-type(2) uni-view[data-v-4acb91f4]:first-of-type{font-size:%?30?%;font-weight:800}.contentlist .every .box_botrule[data-v-4acb91f4]{font-size:%?26?%;\nfont-size:%?24?%;\nmargin-top:%?15?%;line-height:%?34?%;color:#999}.contentlist .every .box_botrule uni-text[data-v-4acb91f4]{color:#fa3534;font-size:%?22?%}.wrap[data-v-4acb91f4]{background-color:#f5f5f5;min-height:100%}.app_top[data-v-4acb91f4]{position:fixed;top:0;width:100%;z-index:9;background:#fff;height:%?80?%}.home-top[data-v-4acb91f4]{background:-webkit-linear-gradient(208deg,#f45d5c,#f57465);background:linear-gradient(242deg,#f45d5c,#f57465);overflow:hidden;padding:0 %?24?% %?36?%;position:relative;margin-bottom:%?28?%}.home-top[data-v-4acb91f4]::after{content:"";position:absolute;bottom:%?-160?%;left:-10%;width:120%;height:%?500?%;background:#fff;border-radius:100%;z-index:0}.home-header[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;min-height:%?88?%}.home-header-title[data-v-4acb91f4]{color:#fff;font-size:%?36?%;font-weight:700}.content[data-v-4acb91f4]{padding:0 %?24?% %?120?%;margin-top:%?-8?%}.banner-block[data-v-4acb91f4]{position:relative;height:%?320?%;z-index:10}.home-swiper[data-v-4acb91f4]{width:100%;height:%?320?%;border-radius:%?24?%;overflow:hidden;box-shadow:0 %?8?% %?24?% rgba(0,0,0,.06)}.banner-img[data-v-4acb91f4]{width:100%;height:%?320?%;border-radius:%?24?%;display:block}.banner-indicator-pill[data-v-4acb91f4]{position:absolute;left:50%;bottom:%?20?%;-webkit-transform:translateX(-50%);transform:translateX(-50%);display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;gap:%?10?%;padding:%?8?% %?20?%;background:hsla(0,0%,100%,.45);border-radius:%?999?%}.banner-dot[data-v-4acb91f4]{width:%?12?%;height:%?12?%;border-radius:50%;background:hsla(0,0%,100%,.55)}.banner-dot--on[data-v-4acb91f4]{background:#fff;width:%?28?%;border-radius:%?999?%}.notice-bar[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;background:#fff;border-radius:%?12?%;padding:%?22?% %?24?%;box-shadow:0 %?2?% %?12?% rgba(0,0,0,.04);position:relative;z-index:10;margin-top:%?20?%}.notice-tag[data-v-4acb91f4]{-webkit-flex-shrink:0;flex-shrink:0;background:#f05b5b;color:#fff;font-size:%?22?%;padding:%?6?% %?18?%;border-radius:%?999?%;margin-right:%?20?%}.notice-text[data-v-4acb91f4]{font-size:%?26?%;color:#333;-webkit-box-flex:1;-webkit-flex:1;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.goods-section[data-v-4acb91f4]{margin-bottom:%?8?%}.section-head[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;margin-bottom:%?20?%;padding-left:%?4?%}.section-head-bar[data-v-4acb91f4]{width:%?8?%;height:%?32?%;background:#1a3a5c;border-radius:%?4?%;margin-right:%?14?%;-webkit-flex-shrink:0;flex-shrink:0}.section-head-text[data-v-4acb91f4]{font-size:%?32?%;font-weight:700;color:#1a1a1a}.goods-card[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:horizontal;-webkit-box-direction:normal;-webkit-flex-direction:row;flex-direction:row;-webkit-box-align:stretch;-webkit-align-items:stretch;align-items:stretch;background:#fff;border-radius:%?20?%;padding:%?20?%;margin-bottom:%?20?%;box-shadow:0 %?4?% %?16?% rgba(0,0,0,.05)}.goods-card-img[data-v-4acb91f4]{width:%?180?%;height:%?180?%;border-radius:%?16?%;-webkit-flex-shrink:0;flex-shrink:0;background:#f0f0f0}.goods-card-body[data-v-4acb91f4]{-webkit-box-flex:1;-webkit-flex:1;flex:1;margin-left:%?24?%;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;min-width:0;padding-top:%?4?%}.goods-card-name[data-v-4acb91f4]{font-size:%?30?%;font-weight:600;color:#1a1a1a;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}.goods-card-tags[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;gap:%?12?%;margin-top:%?16?%}.goods-tag[data-v-4acb91f4]{font-size:%?20?%;color:#f05b5b;border:%?1?% solid #f05b5b;padding:%?4?% %?12?%;border-radius:%?6?%;line-height:1.2}.goods-card-price[data-v-4acb91f4]{margin-top:auto;padding-top:%?16?%;text-align:right;font-size:%?32?%;font-weight:700;color:#f05b5b}.noList[data-v-4acb91f4]{text-align:center;padding-top:%?40?%}.example-body[data-v-4acb91f4]{padding:%?20?% 0 %?40?%}',
+        ');background-size:100% 100%}.contentlist .every .box_top > uni-view .box_bottom .nopin[data-v-4acb91f4]{position:absolute;background:#ff5a2b;border-radius:%?100?%;top:-30%;font-size:%?20?%;color:#fff;padding:%?4?% %?14?%;margin-left:%?20?%}.contentlist .every .box_top > uni-view .box_bottom .nopin[data-v-4acb91f4]::before{content:"";position:absolute;left:20%;bottom:%?-5?%;width:%?10?%;height:%?10?%;border:%?2?% solid #ff5a2b;-webkit-transform:rotate(135deg);transform:rotate(135deg);border-left:none;border-bottom:none;background:#ff5a2b}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view[data-v-4acb91f4]{float:left;height:100%;padding:%?10?% 0;box-sizing:border-box}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view[data-v-4acb91f4]:first-of-type{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;-webkit-justify-content:space-around;justify-content:space-around;width:51%;padding-left:%?10?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view uni-text[data-v-4acb91f4]{color:#af6511}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view[data-v-4acb91f4]:first-of-type{margin-top:%?-6?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type uni-text[data-v-4acb91f4]{font-weight:800;font-size:%?20?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type > uni-text[data-v-4acb91f4]:first-of-type{font-size:%?26?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type > uni-text:first-of-type uni-text[data-v-4acb91f4]{font-size:%?34?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:first-of-type > uni-text[data-v-4acb91f4]:last-of-type{position:relative;top:%?-4?%;margin-left:%?6?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view[data-v-4acb91f4]:last-of-type{color:#af6511;opacity:.44;font-size:%?22?%;margin-top:%?-4?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:first-of-type > uni-view:last-of-type uni-text[data-v-4acb91f4]{opacity:.44;font-size:%?22?%;text-decoration:line-through}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view[data-v-4acb91f4]:nth-of-type(2){width:49%;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;-webkit-justify-content:space-around;justify-content:space-around}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:nth-of-type(2) uni-view[data-v-4acb91f4]{color:#fff;text-align:center;font-size:%?22?%}.contentlist .every .box_top > uni-view .box_bottom .mainshow > uni-view:nth-of-type(2) uni-view[data-v-4acb91f4]:first-of-type{font-size:%?30?%;font-weight:800}.contentlist .every .box_botrule[data-v-4acb91f4]{font-size:%?26?%;\nfont-size:%?24?%;\nmargin-top:%?15?%;line-height:%?34?%;color:#999}.contentlist .every .box_botrule uni-text[data-v-4acb91f4]{color:#fa3534;font-size:%?22?%}.wrap[data-v-4acb91f4]{background-color:#f5f5f5;min-height:100%}.app_top[data-v-4acb91f4]{position:fixed;top:0;width:100%;z-index:9;background:#fff;height:%?80?%}.home-top[data-v-4acb91f4]{background:-webkit-linear-gradient(208deg,#f45d5c,#f57465);background:linear-gradient(242deg,#f45d5c,#f57465);overflow:hidden;padding:0 %?24?% %?36?%;position:relative;margin-bottom:%?28?%}.home-top[data-v-4acb91f4]::after{content:"";position:absolute;bottom:%?-160?%;left:-10%;width:120%;height:%?500?%;background:#fff;border-radius:100%;z-index:0}.home-header[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;min-height:%?88?%}.home-header-title[data-v-4acb91f4]{color:#fff;font-size:%?36?%;font-weight:700}.content[data-v-4acb91f4]{padding:0 %?24?% %?120?%;margin-top:%?-8?%}.banner-block[data-v-4acb91f4]{position:relative;height:%?320?%;z-index:10}.home-swiper[data-v-4acb91f4]{width:100%;height:%?320?%;border-radius:%?24?%;overflow:hidden;box-shadow:0 %?8?% %?24?% rgba(0,0,0,.06)}.banner-img[data-v-4acb91f4]{width:100%;height:%?320?%;border-radius:%?24?%;display:block}.banner-indicator-pill[data-v-4acb91f4]{position:absolute;left:50%;bottom:%?20?%;-webkit-transform:translateX(-50%);transform:translateX(-50%);display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;-webkit-box-pack:center;-webkit-justify-content:center;justify-content:center;gap:%?10?%;padding:%?8?% %?20?%;background:hsla(0,0%,100%,.45);border-radius:%?999?%}.banner-dot[data-v-4acb91f4]{width:%?12?%;height:%?12?%;border-radius:50%;background:hsla(0,0%,100%,.55)}.banner-dot--on[data-v-4acb91f4]{background:#fff;width:%?28?%;border-radius:%?999?%}.notice-bar[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;background:#fff;border-radius:%?12?%;padding:%?22?% %?24?%;box-shadow:0 %?2?% %?12?% rgba(0,0,0,.04);position:relative;z-index:10;margin-top:%?20?%}.notice-tag[data-v-4acb91f4]{-webkit-flex-shrink:0;flex-shrink:0;background:#f05b5b;color:#fff;font-size:%?22?%;padding:%?6?% %?18?%;border-radius:%?999?%;margin-right:%?20?%}.notice-text[data-v-4acb91f4]{font-size:%?26?%;color:#333;-webkit-box-flex:1;-webkit-flex:1;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.goods-section[data-v-4acb91f4]{margin-bottom:%?8?%}.section-head[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-align:center;-webkit-align-items:center;align-items:center;margin-bottom:%?20?%;padding-left:%?4?%}.section-head-bar[data-v-4acb91f4]{width:%?8?%;height:%?32?%;background:#1a3a5c;border-radius:%?4?%;margin-right:%?14?%;-webkit-flex-shrink:0;flex-shrink:0}.section-head-text[data-v-4acb91f4]{font-size:%?32?%;font-weight:700;color:#1a1a1a}.goods-card[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:horizontal;-webkit-box-direction:normal;-webkit-flex-direction:row;flex-direction:row;-webkit-box-align:stretch;-webkit-align-items:stretch;align-items:stretch;background:#fff;border-radius:%?20?%;padding:%?20?%;margin-bottom:%?20?%;box-shadow:0 %?4?% %?16?% rgba(0,0,0,.05)}.goods-card-img[data-v-4acb91f4]{width:%?180?%;height:%?180?%;border-radius:%?16?%;-webkit-flex-shrink:0;flex-shrink:0;background:#f0f0f0}.goods-card-body[data-v-4acb91f4]{-webkit-box-flex:1;-webkit-flex:1;flex:1;margin-left:%?24?%;display:-webkit-box;display:-webkit-flex;display:flex;-webkit-box-orient:vertical;-webkit-box-direction:normal;-webkit-flex-direction:column;flex-direction:column;min-width:0;padding-top:%?4?%}.goods-card-name[data-v-4acb91f4]{font-size:%?30?%;font-weight:600;color:#1a1a1a;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}.goods-card-tags[data-v-4acb91f4]{display:-webkit-box;display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;gap:%?12?%;margin-top:%?16?%}.goods-tag[data-v-4acb91f4]{font-size:%?20?%;color:#f05b5b;border:%?1?% solid #f05b5b;padding:%?4?% %?12?%;border-radius:%?6?%;line-height:1.2}.goods-card-price[data-v-4acb91f4]{margin-top:auto;padding-top:%?16?%;text-align:right;font-size:%?32?%;font-weight:700;color:#f05b5b}.noList[data-v-4acb91f4]{text-align:center;padding-top:%?40?%}.example-body[data-v-4acb91f4]{padding:%?20?% 0 %?40?%}.wrap[data-v-4acb91f4]{max-width:760px;margin:0 auto}.home-top[data-v-4acb91f4]{padding-left:12px;padding-right:12px}.home-header[data-v-4acb91f4]{min-height:48px}.home-header-title[data-v-4acb91f4]{font-size:20px}.content[data-v-4acb91f4]{padding-left:12px;padding-right:12px}.banner-block[data-v-4acb91f4]{height:auto;aspect-ratio:16/9}.home-swiper[data-v-4acb91f4]{position:absolute;inset:0;height:100%;border-radius:12px}.banner-img[data-v-4acb91f4]{height:100%;border-radius:12px;background:#f5f2ec}.featured-section[data-v-4acb91f4]{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:24px}.featured-section .section-head[data-v-4acb91f4]{grid-column:1/-1;margin-bottom:0}.featured-section .section-head-text[data-v-4acb91f4]{font-size:18px}.featured-section .goods-card[data-v-4acb91f4]{flex-direction:column;min-width:0;margin:0;padding:0;overflow:hidden;border-radius:10px}.featured-section .goods-card-img[data-v-4acb91f4]{width:100%;height:auto;aspect-ratio:1/1;border-radius:0}.featured-section .goods-card-body[data-v-4acb91f4]{margin:0;padding:10px 10px 12px;gap:8px}.featured-section .goods-card-name[data-v-4acb91f4]{font-size:15px;line-height:1.5;min-height:45px;overflow-wrap:anywhere}.featured-section .goods-card-tags[data-v-4acb91f4]{gap:5px;margin-top:0}.featured-section .goods-tag[data-v-4acb91f4]{font-size:10px;padding:3px 5px}.featured-section .goods-card-price[data-v-4acb91f4]{text-align:left;font-size:18px;line-height:1.4;padding-top:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}',
       "",
     ]),
       (t.exports = e));

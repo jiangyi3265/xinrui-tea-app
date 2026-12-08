@@ -11,8 +11,12 @@ function installRemoteApi(base) {
   window.__H5_SERVER_MODE__ = 'ruoyi';
   const routes = new Set([...Object.values(endpointMap).flat(), '/upload/image','/dg/uploadImage','/demo/coupons','/demo/orders/delivery','/auction/list','/auction/detail','/auction/bids','/auction/bid','/auction/settle','/order/remindShipment','/member/logout']);
   const destination = new URL(base.replace(/\/$/, '') + '/', location.origin);
+  // A page loaded into an already-open tab can call these public gateway paths
+  // directly even if the tab is still running the previous URL adapter.
+  const entryRoutes = new Set(['/app/index/getHomeBootstrap','/app/goods/getHallBootstrap','/app/goods/checkGrabEntry','/app/index/getLoginPageInfo']);
   const map = (url) => {
     const source = new URL(url, location.href);
+    if (source.origin === location.origin && entryRoutes.has(source.pathname)) return new URL(source.pathname.slice(5) + source.search, destination).href;
     return source.origin === location.origin && routes.has(source.pathname) ? new URL(source.pathname.slice(1) + source.search, destination).href : url;
   };
   const open = XMLHttpRequest.prototype.open;

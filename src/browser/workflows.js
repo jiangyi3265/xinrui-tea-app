@@ -1,68 +1,189 @@
 import QRCode from 'qrcode';
-// Vue 2 page components used by the recovered uni-app router in shared mode.
-(function () {
-  const titles={hub:'业务中心',withdraw:'提现',account:'收款账户',identity:'身份资料',password:'账号安全',warehouse:'仓库',team:'我的团队',messages:'站内消息',share:'邀请好友',circle:'分享素材',recharge:'充值申请'};
-  const paths={hub:'/pages/personal/poster',withdraw:'/pages/personal/record',account:'/pages/order/shoukm',identity:'/pages/personal/identify',password:'/pages/personal/passwordone',warehouse:'/pages/order/order',team:'/pages/personal/team',circle:'/pages/index/faquan',recharge:'/pages/personal/recharge'};
-  const style=document.createElement('style');style.textContent='.tea-workflow{font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#243a30;background:#f7f9f6;min-height:100vh;padding:20px 18px 90px;box-sizing:border-box;max-width:760px;margin:auto}.tea-workflow h1{font-size:24px;margin:12px 0}.tea-workflow h2{font-size:18px;margin:16px 0 8px}.tea-workflow p{margin:8px 0;overflow-wrap:anywhere}.tea-workflow nav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 20px}.tea-workflow button{font:inherit;background:#287352;color:#fafcf9;border:1px solid #287352;border-radius:6px;padding:9px 13px;min-height:44px;margin:5px 8px 5px 0;cursor:pointer}.tea-workflow nav button,.tea-workflow button.secondary{color:#285c43;background:#f1f6ef}.tea-workflow button:disabled{opacity:.55;cursor:wait}.tea-workflow label{display:block;margin:14px 0 4px}.tea-workflow input,.tea-workflow select,.tea-workflow textarea{display:block;box-sizing:border-box;width:100%;min-height:44px;border:1px solid #aebcaf;border-radius:5px;background:#fcfdfb;color:#203b2e;padding:10px;font:inherit}.tea-workflow section{padding:14px 0;border-bottom:1px solid #d8e0d7}.tea-workflow img{max-width:100%;height:auto}.tea-workflow .status{background:#e7f0e4;padding:12px;border-radius:6px;white-space:pre-wrap}.tea-workflow .error{background:#fbebe6;color:#8e3228}.tea-workflow small{color:#526356}.tea-workflow a{color:#236b49;overflow-wrap:anywhere}.tea-workflow :focus-visible{outline:3px solid #73a08a;outline-offset:2px}';document.head.appendChild(style);
-  window.__teaWorkflowPage=function(kind) {
-    return {data(){return {kind,view:kind,loading:true,busy:false,error:'',success:'',data:{},rows:[],profile:{},form:{},addresses:[],selected:null,quote:{},productId:0,side:0,payTab:'bank',qr:'',requestId:crypto.randomUUID()};},onLoad(options={}){if(options.mode==='share'){this.view='share';this.productId=options.goods_id || 0;}this.load();},onShow(){this.load();},
-      methods:{
-        async api(route,p,method='POST') {const response=await fetch((window.__H5_API_BASE__ || '/app')+route,{method,headers:{token:uni.getStorageSync('TOKEN') || '','Content-Type':'application/json'},...(method==='GET'?{}:{body:JSON.stringify(p || {})})});const body=await response.json();if(body.code!==1)throw new Error(body.msg || '操作失败，请重试');return body.data;},
-        async run(action, message='操作已保存') {if(this.busy)return;this.busy=true;this.error='';this.success='';try{await action();this.success=message;this.form.pay_password='';this.requestId=crypto.randomUUID();await this.load();}catch(error){this.error=error.message;}finally{this.busy=false;}},
-        async load(){this.loading=true;this.error='';try{
-          if(!uni.getStorageSync('TOKEN')){this.error='请先登录，账号由管理员建立。';return;}
-          if(this.view==='withdraw'){this.data=await this.api('/member/withdrawalInfo');this.rows=this.data.records;}
-          else if(this.view==='account'){this.profile=await this.api('/member/getMemberDetails');if(!this.form.loaded)this.form={...this.profile.pay_info,loaded:true};}
-          else if(this.view==='identity')this.data=await this.api('/certification/status');
-          else if(this.view==='warehouse'){this.rows=await this.api('/warehouse/list');const addresses=await this.api('/address/list');this.addresses=Array.isArray(addresses)?addresses:addresses.list || [];}
-          else if(this.view==='messages')this.rows=await this.api('/member/notifications');
-          else if(this.view==='team'){this.data=await this.api('/member/getMyIndirection',{limit:100});this.rows=this.data.list;this.profile=await this.api('/team/getTeamInfo');}
-          else if(this.view==='share'){this.data=await this.api('/member/share');this.data.registerUrl=location.href.split('#')[0]+'#/pages/login/register?member_id='+this.data.member_id;this.qr=await QRCode.toDataURL(this.data.registerUrl,{width:320,margin:2});if(this.productId){const product=await this.api('/shopgoods/getDetails',{goods_id:this.productId});this.data={...this.data,product:product.detail,path:'/#/pages/classify/goodsdet?id='+this.productId+'&invite='+encodeURIComponent(this.data.invitation_code)};}}
-          else if(this.view==='circle')this.rows=await this.api('/circle/getList');
-          else if(this.view==='recharge'){this.data=await this.api('/index/getStoreInfo');const records=await this.api('/recharge/lists');this.rows=records.list?.data || records.list || [];}
-          else if(this.view==='hub'){this.profile=await this.api('/member/getMemberDetails');this.rows=await this.api('/order/subscriptions');}
-        }catch(e){this.error=e.message;}finally{this.loading=false;}},
-        switchView(view){this.view=view;this.form={};this.selected=null;this.success='';this.load();},
-        field(h,key,label,type='text'){return h('label',[label,h('input',{attrs:{type,'aria-label':label,autocomplete:type==='password'?'new-password':'off'},domProps:{value:this.form[key] || ''},on:{input:e=>this.$set(this.form,key,e.target.value)}})]);},
-        button(h,label,action,secondary=false){return h('button',{class:{secondary},attrs:{type:'button',disabled:this.busy},on:{click:action}},label);},
-        async upload(event,key='pay_image'){const file=event.target.files[0];if(!file)return;if(file.size>1024*1024){this.error='图片不能超过1MB';return;}this.busy=true;try{const data=new FormData();data.append('file',file);const response=await fetch((window.__H5_API_BASE__ || '/app')+'/upload/image',{method:'POST',headers:{token:uni.getStorageSync('TOKEN') || ''},body:data});const body=await response.json();if(body.code!==1)throw new Error(body.msg);this.$set(this.form,key,body.data.file_path);this.success=key==='pay_image'?'凭证已上传':'二维码已上传，请点击保存';}catch(e){this.error=e.message;}finally{this.busy=false;}},
-        async choose(item,action){this.selected=item;this.form={action};this.error='';this.success='';if(action==='listing'){try{const quote=await this.api('/order/getServiceCharge',{order_id:item.order_id});this.$set(this.form,'quoted_fee',quote.e_price);this.$set(this.form,'sale_price',quote.consignment_goods_price);this.quote=quote;}catch(e){this.error=e.message;this.selected=null;}}},
-        async savePoster(){await this.run(async()=>{const url=this.data.registerUrl;const qr=document.createElement('canvas');await QRCode.toCanvas(qr,url,{width:320,margin:2});const canvas=document.createElement('canvas');canvas.width=600;canvas.height=760;const context=canvas.getContext('2d');context.fillStyle='#f7f9f6';context.fillRect(0,0,600,760);context.fillStyle='#285c43';context.textAlign='center';context.font='bold 38px sans-serif';context.fillText('鑫芮茶业',300,95);context.font='24px sans-serif';context.fillText(this.data.product?this.data.product.goods_name.slice(0,20):'一盏好茶，与好友分享',300,145);context.drawImage(qr,140,205);context.fillText('邀请码：'+this.data.invitation_code,300,600);context.font='18px sans-serif';context.fillText('扫码注册账号，自动绑定邀请人',300,652);const link=document.createElement('a');link.href=canvas.toDataURL('image/png');link.download='鑫芮茶业-邀请海报.png';link.click();},'邀请海报已生成');},
-        submitWarehouse(){const s=this.selected,p={...this.form,order_id:s.order_id};const route={listing:'/warehouse/listing',delivery:'/warehouse/delivery',split:'/order/toSplitOrder',pay:'/warehouse/pay'}[p.action];this.run(async()=>{await this.api(route,p);this.selected=null;});},
-      },render(h){const children=[],field=(k,l,t)=>this.field(h,k,l,t),button=(l,a,s)=>this.button(h,l,a,s),submit=(r,p,m)=>this.run(()=>this.api(r,p),m);
-        children.push(h('nav',[button('个人中心',()=>uni.switchTab({url:'/pages/personal/personal'}),true),button('业务中心',()=>this.switchView('hub'),true)]),h('h1',titles[this.view] || titles.hub));
-        if(this.error)children.push(h('p',{class:'status error',attrs:{role:'alert'}},this.error));if(this.success)children.push(h('p',{class:'status',attrs:{role:'status'}},this.success));
-        if(!uni.getStorageSync('TOKEN')){children.push(button('账号登录',()=>uni.navigateTo({url:'/pages/login/login'})),h('p','忘记密码请联系管理员重置。'));return h('div',{class:'tea-workflow'},children);}
-        if(this.loading){children.push(h('p',{attrs:{role:'status'}},'正在读取…'));return h('div',{class:'tea-workflow'},children);}
-        if(this.view==='hub')children.push(h('p',(this.profile.nickName || '会员')+' · 余额 ¥'+(this.profile.amount || '0.00')),h('nav',Object.keys(titles).filter(k=>k!=='hub').map(k=>button(titles[k],()=>this.switchView(k),true))),h('h2','已预约场次'),...(this.rows.length?this.rows.map(x=>h('section',[h('p',x.title),h('small',x.startTime+' · '+x.status)])):[h('p','暂无预约，可在抢购页面预约场次。')]));
-        if(this.view==='withdraw')children.push(h('p','可提现 ¥'+(this.data.available || '0.00')),h('p','最低 '+this.data.minimum+' 元，手续费 '+this.data.feeRate+'%。提交后冻结申请金额，审核后由财务人工打款。'),button('设置收款账户',()=>this.switchView('account'),true),field('amount','提现金额','number'),field('pay_password','交易密码','password'),button('提交提现',()=>submit('/member/withdraw',{...this.form,feeRate:this.data.feeRate,request_id:this.requestId},'提现申请已提交')),h('h2','提现记录'),...this.rows.map(x=>h('section',[h('p','¥'+x.amount+' · '+x.status_text),h('p','实际到账 ¥'+x.actual_amount+'，手续费 ¥'+x.fee),h('small',x.create_time),x.remark?h('p',x.remark):null])));
-        if(this.view==='account'){
-          const tabs={bank:'银行卡',wx:'微信',zfb:'支付宝'},saved=this.profile.pay_info || {};
-          const payload=()=>this.payTab==='bank'?{bank:this.form.bank,bank_name:this.form.bank_name,bank_card:this.form.bank_card,bank_branch:this.form.bank_branch,mobile:this.form.mobile,pay_password:this.form.pay_password}:{[this.payTab+'_name']:this.form[this.payTab+'_name'],[this.payTab+'_account']:this.form[this.payTab+'_account'],[this.payTab+'_mobile']:this.form[this.payTab+'_mobile'],[this.payTab+'_image']:this.form[this.payTab+'_image'],pay_password:this.form.pay_password};
-          const imageKey=this.payTab+'_image';
-          children.push(h('p','添加用于收款的银行卡、微信、支付宝。每种方式单独保存，保存时需输入交易密码。'),
-            h('nav',Object.keys(tabs).map(k=>button(tabs[k]+(saved[k==='bank'?'bank_card':k+'_account']?'（已添加）':''),()=>{this.payTab=k;this.error='';this.success='';},this.payTab!==k))),
-            ...(this.payTab==='bank'?[field('bank','开户银行'),field('bank_name','开户人姓名'),field('bank_card','银行卡号'),field('bank_branch','开户支行（选填）'),field('mobile','手机号（选填）','tel')]:[field(this.payTab+'_name',tabs[this.payTab]+'姓名'),field(this.payTab+'_account',tabs[this.payTab]+'账号'),field(this.payTab+'_mobile','手机号（选填）','tel'),h('label',[tabs[this.payTab]+'收款二维码',h('input',{attrs:{type:'file',accept:'image/png,image/jpeg,image/gif','aria-label':tabs[this.payTab]+'收款二维码'},on:{change:e=>this.upload(e,imageKey)}})]),this.form[imageKey]?h('img',{attrs:{src:this.form[imageKey],alt:tabs[this.payTab]+'收款二维码'},style:{maxWidth:'180px',display:'block'}}):null]),
-            field('pay_password','交易密码','password'),
-            button('保存'+tabs[this.payTab],()=>submit('/member/setPay',payload(),tabs[this.payTab]+'收款方式已保存')));
-        }
-        if(this.view==='identity')children.push(h('p','状态：'+(this.data.status || '未提交')),h('p','由管理员线下核对身份证件后审核。这里只填写姓名和证件末四位。'),this.data.remark?h('p',this.data.remark):null,field('certification_name','真实姓名'),field('id_last_four','证件末四位'),button('提交身份资料',()=>submit('/certification/addRealName',this.form,'资料已提交人工核验')));
-        if(this.view==='password')children.push(h('h2','修改登录密码'),field('old_password','原登录密码','password'),field('password','新登录密码（至少八位）','password'),field('real_pwd','再次输入新登录密码','password'),button('修改登录密码',()=>this.run(async()=>{await this.api('/member/editPwd',this.form);uni.removeStorageSync('TOKEN');uni.reLaunch({url:'/pages/login/login'});})),h('h2','设置交易密码'),field('loginPassword','当前登录密码','password'),field('pay_password','新的六位交易密码','password'),button('保存交易密码',()=>submit('/member/changePayPassword',{password:this.form.loginPassword,pay_password:this.form.pay_password})));
-        if(this.view==='warehouse'){
-          children.push(h('nav',[button('买方',()=>{this.side=0;this.selected=null;},this.side!==0),button('卖方',()=>{this.side=1;this.selected=null;},this.side!==1)]));
-          if(this.side===0)children.push(button('一键全部寄售',()=>submit('/warehouse/consignAll',{pay_password:this.form.pay_password},'已一键寄售，价格为原价上浮3%'),false),h('p',{class:'hint'},'寄售价格默认在成交价上浮3%；寄售时间内可一键或逐件寄售。'));
-          if(this.selected){const action=this.form.action;children.push(h('section',[h('h2',this.selected.goods_name),action==='listing'?h('p','寄售价格默认在成交价上浮 '+(this.quote.uplift_rate ?? 3)+'%（可调整），本次服务费 ¥'+(this.form.quoted_fee ?? '读取中')+'。撤回寄卖不退还服务费。'):null,action==='listing'?field('sale_price','整批寄卖总价','number'):null,action==='split'?field('quantity','拆分件数','number'):null,action==='delivery'?h('label',['收货地址',h('select',{attrs:{'aria-label':'收货地址'},domProps:{value:this.form.address_id || ''},on:{change:e=>this.$set(this.form,'address_id',e.target.value)}},[h('option',{attrs:{value:''}},'请选择'),...this.addresses.map(a=>h('option',{attrs:{value:a.address_id}},a.name+' '+a.phone+' '+a.detail))])]):null,['listing','pay'].includes(action)?field('pay_password',action==='listing'?'交易密码（修改价格时必填）':'交易密码','password'):null,button('确认提交',()=>this.submitWarehouse()),button('取消',()=>{this.selected=null;},true)]));}
-          const sold=['寄卖中','已售出'],mine=this.rows.filter(x=>this.side===1?sold.includes(x.pay_status):!sold.includes(x.pay_status));
-          children.push(...mine.map(x=>h('section',[h('h2',x.goods_name),h('p','订单 '+x.order_no+' · '+(x.goods_num || 1)+'件 · '+(this.side===1?(x.pay_status==='已售出'?'成交价 ¥'+(x.sold_price || x.sale_price):'寄售价 ¥'+x.sale_price):'成交价 ¥'+x.pay_price)+' · '+x.pay_status),this.side===0&&x.pay_status==='结算完毕'?h('div',[button('寄售',()=>this.choose(x,'listing')),button('提货',()=>this.choose(x,'delivery')),Number(x.goods_num)>1?button('拆分',()=>this.choose(x,'split')):null]):null,this.side===1&&x.pay_status==='寄卖中'?button('撤回寄卖',()=>submit('/warehouse/cancelListing',{order_id:x.order_id},'寄卖已撤回，已收取服务费不退')):null,this.side===0&&x.pay_status==='待支付'?button('余额支付',()=>this.choose(x,'pay')):null,x.delivery_order_id?button('查看提货订单',()=>uni.navigateTo({url:'/pages/order/shoporder?showTab=all'}),true):null])));
-          if(!mine.length&&!this.error)children.push(h('p','暂无记录。'));
-        }
-        if(this.view==='messages')children.push(...this.rows.map(x=>h('section',[h('h2',x.title),h('p',x.content),h('small',x.create_time),!x.read?button('标为已读',()=>submit('/member/readNotification',{id:x.id})):h('small',' · 已读')])));
-        if(this.view==='team')children.push(h('p','当前等级：'+(this.profile.level || '普通会员')+'，本人已收货消费 ¥'+(this.profile.ownSpend || '0.00')),h('p','直属 '+(this.data.direct_count || 0)+' 人，间接 '+(this.data.indirect_count || 0)+' 人'),h('p','团队已收货业绩 ¥'+(this.data.total_performance || '0.00')+'，累计分佣 ¥'+(this.profile.money || '0.00')),h('p','仅展示实际绑定成员及已确认收货的订单。'),...this.rows.map(x=>h('section',[h('h2',x.nickName),h('p',x.mobile),h('p','已收货消费 ¥'+x.consumption_amount)])));
-        if(this.view==='share'){children.push(this.data.product?h('h2',this.data.product.goods_name):null,h('p','我的邀请码：'+(this.data.invitation_code || '')),h('p','好友扫描下方二维码即可自行注册，注册时自动绑定你为邀请人。'),this.qr?h('img',{attrs:{src:this.qr,alt:'邀请注册二维码'},style:{width:'220px',height:'220px',display:'block',margin:'8px auto'}}):null,h('a',{attrs:{href:this.data.registerUrl}},this.data.registerUrl),button('下载邀请海报',()=>this.savePoster()),button('复制邀请链接',()=>this.run(()=>navigator.clipboard.writeText(this.data.registerUrl),'邀请链接已复制')),h('section',[h('h2','鑫芮茶业'),h('p','一盏好茶，与好友分享'),h('p','邀请人：'+(this.data.invitation_code || ''))]));}
-        if(this.view==='circle')children.push(...this.rows.map(x=>h('section',[h('h2',x.title),h('p',x.content),...(x.images || []).map(src=>h('a',{attrs:{href:src,target:'_blank',rel:'noopener'}},[h('img',{attrs:{src,alt:x.title || '分享图片',loading:'lazy'}})])),button('复制文案',()=>this.run(async()=>{await navigator.clipboard.writeText(x.content || x.title || '');await this.api('/circle/download',{id:x.id});},'文案已复制'))])));
-        if(this.view==='recharge')children.push(h('p','转账后上传凭证，财务核对到账后入账。不要在未转账时提交凭证。'),h('p',this.data.pay?.bank?'收款银行：'+this.data.pay.bank+'，户名：'+this.data.pay.bank_name+'，账号：'+this.data.pay.bank_card:'收款信息尚未配置，请联系商家。'),field('custom_price','充值金额','number'),h('label',['入账账户',h('select',{attrs:{'aria-label':'入账账户'},on:{change:e=>this.$set(this.form,'asset',e.target.value)}},[h('option',{attrs:{value:'amount'}},'余额'),h('option',{attrs:{value:'score'}},'积分')])]),h('label',['转账凭证',h('input',{attrs:{type:'file',accept:'image/png,image/jpeg','aria-label':'转账凭证'},on:{change:this.upload}})]),button('提交充值申请',()=>submit('/recharge/toOrder',{...this.form,asset:this.form.asset || 'amount'},'充值申请已提交，等待核实到账')));
-        if(['messages','team','circle'].includes(this.view)&&!this.rows.length&&!this.error)children.push(h('p','暂无记录。'));
-        return h('div',{class:'tea-workflow'},children);
-      }};
+import styles from './workflow-styles.js';
+import { renderReferencePage } from './workflow-views.js';
+import settlementStyles from './settlement-styles.js';
+import { settlementState, settlementMethods, renderSettlement } from './settlement-workflow.js';
+import { prepareReceivingImage } from './receiving-image.js';
+
+const titles = { hub:'账户服务', withdraw:'提现', account:'设置收款码', identity:'身份资料', password:'账号安全', warehouse:'仓库', team:'我的粉丝', distribution:'分销中心', commission:'我的佣金', messages:'站内消息', share:'邀约二维码', circle:'分享素材', recharge:'充值申请', settlement:'场次结算' };
+const style = document.createElement('style');
+style.textContent = styles + settlementStyles;
+document.head.appendChild(style);
+const list = value => Array.isArray(value) ? value : value?.list?.data || value?.list || [];
+const asset = name => (window.__H5_BASE__ || '/h5/') + 'static/' + name;
+
+// Shared-mode components use the same authenticated backend as the admin app.
+window.__teaWorkflowPage = function(kind) {
+  return {
+    data() { return {kind,view:kind,loading:true,loadFailed:false,busy:false,error:'',success:'',data:{},rows:[],profile:{},form:{},addresses:[],selected:null,quote:{},chooseVersion:0,choosing:false,productId:0,side:0,payTab:'bank',qr:'',poster:'',expanded:null,cancelNow:Date.now(),cancelClockOffset:0,cancelTimer:null,backViews:[],loadVersion:0,commissionPage:1,requestId:crypto.randomUUID(),...settlementState()}; },
+    onLoad(options={}) {
+      if (options.mode === 'share') { this.view='share'; this.productId=options.goods_id || 0; }
+      if (options.mode === 'services') this.view='hub';
+      if (kind === 'settlement') {this.settlementDate=options.date || '';this.settlementSessionId=String(options.session_id || options.fid || '').replace(/^grab:/,'').replace(/^grab$/,'default');this.activeTransferId=String(options.transfer_id || '');}
+      this.load();
+    },
+    onShow() { if (this._hasShown) this.load(); this._hasShown=true; this.startCancelClock(); },
+    onHide() { this.stopCancelClock(); },
+    onUnload() { this.stopCancelClock(); this.loadVersion++; },
+    methods: {
+      ...settlementMethods,
+      asset,
+      startCancelClock() {
+        this.stopCancelClock();
+        this.cancelTimer=setInterval(()=>{this.cancelNow=Date.now()+(this.cancelClockOffset || 0);},1000);
+      },
+      stopCancelClock() { if(this.cancelTimer)clearInterval(this.cancelTimer);this.cancelTimer=null; },
+      canCancelOrder(item) { return Boolean(item.canCancel && Number.isFinite(item.cancelUntil) && this.cancelNow<=item.cancelUntil); },
+      cancellationHint(item) {
+        if(!this.canCancelOrder(item))return '已超过取消时限，无法取消';
+        const seconds=Math.max(0,Math.ceil((item.cancelUntil-this.cancelNow)/1000));
+        return '还可取消 '+Math.floor(seconds/60)+'分'+String(seconds%60).padStart(2,'0')+'秒，取消退回燃料费 ¥'+Number(item.fuel_paid || 0).toFixed(2);
+      },
+      cancelOrder(item) {
+        if(this.busy || !this.canCancelOrder(item))return;
+        uni.showModal({title:'取消订单',content:'确认取消这笔抢单？燃料费 ¥'+Number(item.fuel_paid || 0).toFixed(2)+' 将退回燃料费余额。',success:result=>{
+          if(!result.confirm)return;
+          this.run(()=>this.api('/order/cancel_grab',{order_id:item.order_id}),'订单已取消，燃料费已退回。');
+        }});
+      },
+      async api(route,p,method='POST') {
+        const response=await fetch((window.__H5_API_BASE__ || '/app')+route,{method,headers:{token:uni.getStorageSync('TOKEN') || '','Content-Type':'application/json'},...(method==='GET'?{}:{body:JSON.stringify(p || {})})});
+        if (!response.ok) throw new Error('网络异常，请稍后重试（'+response.status+'）');
+        const body=await response.json();
+        if(body.code!==1) throw new Error(body.msg || '操作失败，请重试');
+        return body.data;
+      },
+      async run(action,message='操作已保存',reload=true) {
+        if(this.busy) return;
+        this.busy=true;this.error='';this.success='';
+        try { await action();this.success=message;this.form.pay_password='';this.requestId=crypto.randomUUID();if(reload) await this.load(); }
+        catch(error) { this.error=error.message || '操作失败，请重试'; }
+        finally { this.busy=false; }
+      },
+      async load() {
+        const version=++this.loadVersion,view=this.view;
+        this.loading=true;this.loadFailed=false;this.error='';
+        try {
+          if(!uni.getStorageSync('TOKEN')) {this.error='请先登录后查看。';return;}
+          const next={};
+          if(view==='withdraw') {next.data=await this.api('/member/withdrawalInfo');next.rows=list(next.data.records);}
+          else if(view==='account') {next.profile=await this.api('/member/getMemberDetails');if(!this.form.loaded) next.form={...next.profile.pay_info,loaded:true};}
+          else if(view==='identity') next.data=await this.api('/certification/status');
+          else if(view==='warehouse') next.rows=list(await this.api('/warehouse/list',{side:this.side===0?'buyer':'seller'}));
+          else if(view==='settlement') next.data=await this.loadSettlement();
+          else if(view==='messages') next.rows=list(await this.api('/member/notifications'));
+          else if(view==='team') {next.data=await this.api('/team/dashboard');next.rows=next.data.members || [];}
+          else if(view==='distribution') next.data=await this.api('/team/distribution');
+          else if(view==='commission') {next.data=await this.api('/member/getMyProfit',{page:this.commissionPage,limit:20});next.rows=list(next.data);}
+          else if(view==='share') {
+            next.data=await this.api('/member/share');
+            next.data.registerUrl=location.href.split('#')[0]+'#/pages/login/register?member_id='+encodeURIComponent(next.data.member_id);
+            next.qr=await QRCode.toDataURL(next.data.registerUrl,{width:320,margin:2});
+            if(this.productId) {const product=await this.api('/shopgoods/getDetails',{goods_id:this.productId});next.data.product=product.detail;}
+          }
+          else if(view==='circle') next.rows=list(await this.api('/circle/getList'));
+          else if(view==='recharge') {next.data=await this.api('/index/getStoreInfo');next.rows=list(await this.api('/recharge/lists'));}
+          else if(view==='hub') {next.profile=await this.api('/member/getMemberDetails');next.rows=list(await this.api('/order/subscriptions'));}
+          if(version===this.loadVersion) {
+            const serverNow=next.rows?.find(item=>Number.isFinite(item.serverNow))?.serverNow;
+            if(Number.isFinite(serverNow)) {this.cancelClockOffset=serverNow-Date.now();this.cancelNow=serverNow;}
+            Object.assign(this,next);
+          }
+        } catch(e) {if(version===this.loadVersion) {this.error=e.message;this.loadFailed=true;}}
+        finally {if(version===this.loadVersion) this.loading=false;}
+      },
+      switchView(view) {
+        if(view===this.view)return;
+        this.backViews.push(this.view);this.view=view;this.form={};this.selected=null;this.rows=[];this.data={};this.success='';this.load();
+      },
+      back() {
+        if(this.view==='settlement' && this.settlementBack())return;
+        const view=this.backViews.pop();
+        if(view) {this.view=view;this.form={};this.selected=null;this.rows=[];this.data={};this.success='';this.load();return;}
+        uni.navigateBack({delta:1,fail:()=>uni.switchTab({url:'/pages/personal/personal'})});
+      },
+      setSide(side) {if(this.side===side)return;this.side=side;this.expanded=null;this.selected=null;this.success='';if(this.view==='warehouse')this.load();},
+      field(h,key,label,type='text',placeholder='') {
+        return h('label',[h('span',label),h('input',{attrs:{type,'aria-label':label,placeholder,autocomplete:type==='password'?'new-password':'off',...(type==='number'?{min:'0',step:'0.01',inputmode:'decimal'}:{})},domProps:{value:this.form[key] || ''},on:{input:e=>this.$set(this.form,key,e.target.value)}})]);
+      },
+      button(h,label,action,secondary=false,extra={}) {return h('button',{...extra,class:[extra.class,{secondary}],attrs:{type:'button',disabled:this.busy,...extra.attrs},on:{click:action}},label);},
+      picture(h,src,alt,className='') {return h('img',{class:className,attrs:{src:src || asset('images/noimg.png'),alt,loading:'lazy'},on:{error:e=>{if(!e.target.dataset.fallback){e.target.dataset.fallback='1';e.target.src=asset('images/noimg.png');}}}});},
+      empty(h,title,description='') {return h('div',{class:'wf-empty'},[h('strong',title),description?h('p',description):null]);},
+      footer(h) {
+        const tabs=[['首页','/pages/index/index','home'],['抢购','/pages/loot/loot','capture'],['仓库','/pages/order/order','store'],['我的','/pages/personal/personal','mine']];
+        return h('nav',{class:'wf-footer',attrs:{'aria-label':'商城导航'}},tabs.map(([label,url,icon])=>{
+          const active=icon===(this.kind==='warehouse'?'store':this.kind==='settlement'?'capture':'mine');
+          return this.button(h,[h('img',{attrs:{src:asset('images/tabbar/tab_'+icon+(active?'_on':'')+'.png'),alt:''}}),h('span',label)],()=>uni.switchTab({url}),false,{class:{active},attrs:{'aria-current':active?'page':undefined}});
+        }));
+      },
+      async upload(event,key='pay_image') {
+        let file=event.target.files[0];if(!file)return;
+        const receivingCode=['wx_image','zfb_image'].includes(key);
+        this.error='';this.success='';
+        if(!receivingCode && !['image/png','image/jpeg','image/gif'].includes(file.type)){this.error='请选择 JPG、PNG 或 GIF 图片';event.target.value='';return;}
+        if(!receivingCode && file.size>1024*1024){this.error='图片不能超过 1 MB';event.target.value='';return;}
+        this.busy=true;
+        try {if(receivingCode)file=await prepareReceivingImage(file);const data=new FormData();data.append('file',file);const response=await fetch((window.__H5_API_BASE__ || '/app')+'/upload/image',{method:'POST',headers:{token:uni.getStorageSync('TOKEN') || ''},body:data});const body=await response.json().catch(()=>null);if(!response.ok || body?.code!==1)throw new Error(body?.msg || '上传服务暂时繁忙，请稍后重试');this.$set(this.form,key,body.data.file_path);this.success=key==='pay_image'?'凭证已上传':'二维码已上传，请点击保存';}
+        catch(e){this.error=e.message;}
+        finally{this.busy=false;event.target.value='';}
+      },
+      async choose(item,action) {
+        if(action==='pay' && (item.offlineTradeId || item.payment_method==='offline')) {this.error='本订单采用线下结算，请前往场次结算上传转账凭证。';return;}
+        const version=++this.chooseVersion;
+        const current=()=>version===this.chooseVersion && this.view==='warehouse' && this.selected===item && this.form.action===action;
+        this.choosing=true;
+        this.selected=item;this.form={action};this.error='';this.success='';this.quote={};
+        try {
+          if(action==='listing') {const quote=await this.api('/order/getServiceCharge',{order_id:item.order_id});if(!current())return;this.$set(this.form,'quoted_fee',quote.e_price);this.$set(this.form,'sale_price',quote.consignment_goods_price);this.quote=quote;}
+          if(action==='delivery') {const addresses=list(await this.api('/address/list'));if(!current())return;this.addresses=addresses;}
+          if(current())this.$nextTick(()=>{if(current())this.$refs.warehouseForm?.scrollIntoView({block:'start',behavior:'smooth'});});
+        } catch(e) {if(current()){this.error=e.message;this.selected=null;}}
+        finally {if(version===this.chooseVersion)this.choosing=false;}
+      },
+      submitWarehouse() {
+        if(this.choosing){this.error='正在读取商品信息，请稍后提交';return;}
+        if(!this.selected)return;
+        if(this.form.action==='pay' && (this.selected.offlineTradeId || this.selected.payment_method==='offline')) {this.error='本订单采用线下结算，请前往场次结算上传转账凭证。';return;}
+        const p={...this.form,order_id:this.selected.order_id},route={listing:'/warehouse/listing',delivery:'/warehouse/delivery',split:'/order/toSplitOrder',pay:'/warehouse/pay'}[p.action];
+        this.run(async()=>{await this.api(route,p);this.selected=null;});
+      },
+      async copyText(value,message='已复制') {
+        await this.run(async()=>{
+          if(navigator.clipboard?.writeText) {await navigator.clipboard.writeText(value);return;}
+          const input=document.createElement('textarea');input.value=value;input.style.cssText='position:fixed;left:-9999px';document.body.appendChild(input);input.select();const copied=document.execCommand('copy');input.remove();if(!copied)throw new Error('复制失败，请长按页面链接复制');
+        },message,false);
+      },
+      async savePoster() {
+        await this.run(async()=>{
+          const background=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('海报图片加载失败，请重试'));img.src=asset('demo/poster.jpg');});
+          const qr=document.createElement('canvas');await QRCode.toCanvas(qr,this.data.registerUrl,{width:300,margin:2});
+          const canvas=document.createElement('canvas');canvas.width=900;canvas.height=1600;
+          const c=canvas.getContext('2d');c.drawImage(background,0,0,900,1600);c.fillStyle='#fdfdfc';c.beginPath();c.roundRect(54,1210,792,300,30);c.fill();c.fillStyle='#262824';c.textAlign='left';c.font='bold 32px sans-serif';c.fillText('转发海报分享给好友',90,1322);c.font='25px sans-serif';c.fillText('扫码进入岚森商贸',90,1382);c.drawImage(qr,554,1225,262,262);c.textAlign='center';c.font='18px sans-serif';c.fillText('邀请码：'+this.data.invitation_code,685,1494);
+          this.poster=canvas.toDataURL('image/png');const link=document.createElement('a');link.href=this.poster;link.download='岚森商贸-邀请海报.png';document.body.appendChild(link);link.click();link.remove();
+        },'海报已生成。若浏览器未开始下载，可长按下方图片保存。',false);
+      },
+    },
+    render(h) {
+      const children=[],field=(k,l,t,p)=>this.field(h,k,l,t,p),button=(l,a,s,x)=>this.button(h,l,a,s,x),submit=(r,p,m)=>this.run(()=>this.api(r,p),m);
+      const header=h('header',{class:'wf-header'},[this.view==='warehouse'?h('span'):button('‹',()=>this.back(),false,{class:'wf-back',attrs:{'aria-label':'返回'}}),h('h1',this.view==='settlement'&&this.activeTransferId?'收付款详情':titles[this.view] || titles.hub),h('span')]);
+      if(this.error)children.push(h('p',{class:'status error',attrs:{role:'alert'}},this.error));
+      if(this.success)children.push(h('p',{class:'status',attrs:{role:'status'}},this.success));
+      if(!uni.getStorageSync('TOKEN')) children.push(this.empty(h,'登录后查看'+(titles[this.view] || ''),'使用您的会员账号登录。'),button('账号登录',()=>uni.navigateTo({url:'/pages/login/login'})));
+      else if(this.loading) children.push(h('p',{class:'wf-loading',attrs:{role:'status'}},'正在读取…'));
+      else if(this.loadFailed) children.push(button('重新加载',()=>this.load(),true));
+      else {
+        renderReferencePage.call(this,h,children,{field,button,submit});
+        renderSettlement.call(this,h,children,{button,submit});
+        if(this.view==='hub') children.push(h('p',(this.profile.nickName || '会员')+' · 余额 ¥'+(this.profile.amount || '0.00')),h('nav',{class:'wf-services',attrs:{'aria-label':'账户服务'}},['withdraw','recharge','identity','password','messages','circle','account','share'].map(k=>button(titles[k],()=>this.switchView(k),true))),h('h2','已预约场次'),...(this.rows.length?this.rows.map(x=>h('section',{class:'wf-record'},[h('p',x.title),h('small',x.startTime+' · '+x.status)])):[this.empty(h,'暂无预约','可在抢购页面预约场次。')]));
+        if(this.view==='withdraw') children.push(h('p','可提现 ¥'+(this.data.available || '0.00')),h('p','最低 '+this.data.minimum+' 元，手续费 '+this.data.feeRate+'%。提交后冻结申请金额，审核后由财务人工打款。'),button('设置收款账户',()=>this.switchView('account'),true),field('amount','提现金额','number'),field('pay_password','交易密码','password'),button('提交提现',()=>submit('/member/withdraw',{...this.form,feeRate:this.data.feeRate,request_id:this.requestId},'提现申请已提交')),h('h2','提现记录'),...(this.rows.length?this.rows.map(x=>h('section',{class:'wf-record'},[h('p','¥'+x.amount+' · '+x.status_text),h('p','实际到账 ¥'+x.actual_amount+'，手续费 ¥'+x.fee),h('small',x.create_time),x.remark?h('p',x.remark):null])):[this.empty(h,'暂无提现记录')]));
+        if(this.view==='identity') children.push(h('p','状态：'+(this.data.status || '未提交')),h('p','由管理员线下核对身份证件后审核。这里只填写姓名和证件末四位。'),this.data.remark?h('p',this.data.remark):null,field('certification_name','真实姓名'),field('id_last_four','证件末四位'),button('提交身份资料',()=>submit('/certification/addRealName',this.form,'资料已提交人工核验')));
+        if(this.view==='password') children.push(h('h2','修改登录密码'),field('old_password','原登录密码','password'),field('password','新登录密码（6位数字）','password'),field('real_pwd','再次输入新登录密码','password'),button('修改登录密码',()=>this.run(async()=>{await this.api('/member/editPwd',this.form);uni.removeStorageSync('TOKEN');uni.reLaunch({url:'/pages/login/login'});})),h('h2','设置交易密码'),field('loginPassword','当前登录密码','password'),field('pay_password','新的六位交易密码','password'),button('保存交易密码',()=>submit('/member/changePayPassword',{password:this.form.loginPassword,pay_password:this.form.pay_password})));
+        if(this.view==='messages') children.push(...this.rows.map(x=>h('section',{class:'wf-record'},[h('h2',x.title),h('p',x.content),h('small',x.create_time),!x.read?button('标为已读',()=>submit('/member/readNotification',{id:x.id})):h('small','已读')])));
+        if(this.view==='circle') children.push(...this.rows.map(x=>h('section',{class:'wf-record'},[h('h2',x.title),h('p',x.content),...(x.images || []).map(src=>h('a',{attrs:{href:src,target:'_blank',rel:'noopener'}},[this.picture(h,src,x.title || '分享图片')])),button('复制文案',()=>this.run(async()=>{await navigator.clipboard.writeText(x.content || x.title || '');await this.api('/circle/download',{id:x.id});},'文案已复制',false))])));
+        if(this.view==='recharge') children.push(h('p','转账后上传凭证，财务核对到账后入账。'),h('p',this.data.pay?.bank?'收款银行：'+this.data.pay.bank+'，户名：'+this.data.pay.bank_name+'，账号：'+this.data.pay.bank_card:'收款信息尚未配置，请联系商家。'),field('custom_price','充值金额','number'),h('label',[h('span','入账账户'),h('select',{attrs:{'aria-label':'入账账户'},on:{change:e=>this.$set(this.form,'asset',e.target.value)}},[h('option',{attrs:{value:'amount'}},'余额'),h('option',{attrs:{value:'score'}},'积分')])]),h('label',[h('span','转账凭证'),h('input',{attrs:{type:'file',accept:'image/png,image/jpeg','aria-label':'转账凭证',disabled:this.busy},on:{change:e=>this.upload(e)}})]),this.form.pay_image?this.picture(h,this.form.pay_image,'已上传的转账凭证'):null,button('提交充值申请',()=>submit('/recharge/toOrder',{...this.form,asset:this.form.asset || 'amount'},'充值申请已提交，等待核实到账')),h('h2','充值记录'),...this.rows.map(x=>h('section',{class:'wf-record'},[h('p','¥'+(x.pay_price || x.money || x.amount || '0.00')),h('p',x.status_text || x.pay_status?.text || '待审核'),h('small',x.create_time || '')])));
+        if(['messages','circle'].includes(this.view)&&!this.rows.length&&!this.error)children.push(this.empty(h,this.view==='messages'?'暂无站内消息':'暂无分享素材'));
+      }
+      return h('div',{class:['tea-workflow','wf-'+this.view]},[header,h('main',{class:'wf-content'},children),this.footer(h)]);
+    }
   };
-})();
+};

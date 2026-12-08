@@ -7,7 +7,7 @@ import fixtures from "./fixtures/public.json" with {type:"json"};
 import { passwordHash, passwordMatches } from "./store.mjs";
 
 
-const copy = (value) => structuredClone(value);
+import { cloneState as copy } from './clone-state.mjs';
 const ok = (data = {}, msg = "操作成功") => ({ code: 1, msg, data });
 const fail = (msg) => ({ code: 0, msg, data: {} });
 const page = (items, params = {}) => {

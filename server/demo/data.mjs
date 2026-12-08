@@ -1,7 +1,8 @@
 import fixtures from "../fixtures/public.json" with {type:"json"};
 import { passwordHash } from "../store.mjs";
 
-export const clone = (value) => structuredClone(value);
+import { cloneState as clone, hasTruthyField } from '../clone-state.mjs';
+export { clone };
 export const ok = (data = {}, msg = "操作成功") => ({ code: 1, msg, data });
 export const fail = (msg) => ({ code: 0, msg, data: {} });
 export const money = (value) =>
@@ -194,9 +195,11 @@ export function entry(store, user, field, delta, remark, orderId = "") {
 }
 export function seedUser(store, user) {
   if (store.mode === 'shared') {
-    for (const key of ['addresses','orders','ledger','warehouse','settlements','listingFees','recharges','cards','reviews','reports','subscriptions','coupons','withdrawals']) user[key] ||= [];
-    user.payment ||= {};
-    user.pendingCards ||= {};
+    for (const key of ['addresses','orders','ledger','warehouse','settlements','listingFees','recharges','cards','reviews','reports','subscriptions','coupons','withdrawals']) {
+      if (!hasTruthyField(user,key)) user[key] = [];
+    }
+    if (!hasTruthyField(user,'payment')) user.payment = {};
+    if (!hasTruthyField(user,'pendingCards')) user.pendingCards = {};
     return;
   }
   if (!user.payPasswordHash) {

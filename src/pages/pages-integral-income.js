@@ -153,132 +153,6 @@ export default {
               ],
               1,
             ),
-            a(
-              "v-uni-view",
-              { staticClass: "profit-list" },
-              t._l(t.rows, function (e, i) {
-                return a(
-                  "v-uni-view",
-                  { key: i, staticClass: "profit-item" },
-                  [
-                    a(
-                      "v-uni-view",
-                      { staticClass: "item-head" },
-                      [
-                        a("v-uni-text", { staticClass: "order-no" }, [
-                          t._v(t._s(t.getOrderNo(e))),
-                        ]),
-                        a("v-uni-text", { staticClass: "order-status" }, [
-                          t._v(t._s(t.getStatusText(e))),
-                        ]),
-                      ],
-                      1,
-                    ),
-                    a(
-                      "v-uni-view",
-                      { staticClass: "item-body" },
-                      [
-                        a("v-uni-image", {
-                          staticClass: "goods-img",
-                          attrs: {
-                            src: t.getGoodsImage(e),
-                            mode: "aspectFill",
-                          },
-                        }),
-                        a(
-                          "v-uni-view",
-                          { staticClass: "goods-info" },
-                          [
-                            a("v-uni-view", { staticClass: "goods-name" }, [
-                              t._v(t._s(t.getGoodsName(e))),
-                            ]),
-                            a(
-                              "v-uni-view",
-                              { staticClass: "price-profit-row" },
-                              [
-                                a(
-                                  "v-uni-view",
-                                  { staticClass: "price-box" },
-                                  [
-                                    a("v-uni-text", [t._v("价格:")]),
-                                    a("v-uni-text", [
-                                      t._v(
-                                        t._s(t.formatMoney(t.getGoodsPrice(e))),
-                                      ),
-                                    ]),
-                                  ],
-                                  1,
-                                ),
-                                a(
-                                  "v-uni-view",
-                                  { staticClass: "profit-box" },
-                                  [
-                                    a("v-uni-text", [t._v("利润:")]),
-                                    a("v-uni-text", [
-                                      t._v(t._s(t.formatMoney(t.getProfit(e)))),
-                                    ]),
-                                  ],
-                                  1,
-                                ),
-                              ],
-                              1,
-                            ),
-                            a(
-                              "v-uni-view",
-                              { staticClass: "member-row" },
-                              [
-                                a("v-uni-text", [
-                                  t._v("归属人: " + t._s(t.getOwnerName(e))),
-                                ]),
-                                a("v-uni-text", [
-                                  t._v("购买人: " + t._s(t.getBuyerName(e))),
-                                ]),
-                              ],
-                              1,
-                            ),
-                          ],
-                          1,
-                        ),
-                      ],
-                      1,
-                    ),
-                    a(
-                      "v-uni-view",
-                      { staticClass: "item-footer" },
-                      [
-                        a("v-uni-text", [
-                          t._v("下单时间: " + t._s(t.getOrderTime(e))),
-                        ]),
-                        a("v-uni-view", { staticClass: "buy-btn" }, [
-                          t._v("买单"),
-                        ]),
-                      ],
-                      1,
-                    ),
-                  ],
-                  1,
-                );
-              }),
-              1,
-            ),
-            0 != t.rows.length || t.loading
-              ? t._e()
-              : a(
-                  "v-uni-view",
-                  { staticClass: "empty-box" },
-                  [
-                    a("v-uni-image", {
-                      attrs: { src: i("4584"), mode: "aspectFit" },
-                    }),
-                    a("v-uni-text", [t._v("暂无数据")]),
-                  ],
-                  1,
-                ),
-            t.rows.length > 0
-              ? a("v-uni-view", { staticClass: "uni-loadmore" }, [
-                  t._v(t._s(t.loadingText)),
-                ])
-              : t._e(),
             t.showDatePicker
               ? a(
                   "v-uni-view",
@@ -545,9 +419,6 @@ export default {
       onShow: function () {
         this.loading || 0 !== this.rows.length || this.open_init(!0);
       },
-      onReachBottom: function () {
-        this.finished || this.loading || (this.pageIndex++, this.open_init());
-      },
       methods: {
         openDatePicker: function () {
           var t = this.parseDate(this.endDate) || new Date();
@@ -618,7 +489,7 @@ export default {
           (t && ((this.pageIndex = 1), (this.finished = !1), (this.rows = [])),
             (this.loading = !0),
             (this.loadingText = "加载中..."));
-          var i = { type: 0, page: this.pageIndex, limit: this.pageSize };
+          var i = { type: 0, summary: 1, page: 1, limit: this.pageSize };
           (this.startDate && (i.start_time = this.startDate + " 00:00:00"),
             this.endDate && (i.end_time = this.endDate + " 23:59:59"),
             this.request("/member/getMyProfit", i)
@@ -633,8 +504,8 @@ export default {
                       void 0 !== o && null !== o && "" !== o
                         ? o
                         : e.sumProfit(t ? n : e.rows.concat(n))),
-                    (e.rows = 1 == e.pageIndex ? n : e.rows.concat(n)),
-                    (e.finished = n.length < e.pageSize),
+                    (e.rows = []),
+                    (e.finished = !0),
                     (e.loadingText = e.finished
                       ? "暂无更多数据"
                       : "上拉加载更多..."));

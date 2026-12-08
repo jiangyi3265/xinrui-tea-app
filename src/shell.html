@@ -24,14 +24,21 @@
         if (document.body) showFailure();
         else document.addEventListener('DOMContentLoaded', showFailure);
       }, true);
-      document.addEventListener('DOMContentLoaded', function () {
+      // Keep recovered rem layouts aligned with the current screen after login or rotation.
+      function fitScreen() {
         document.documentElement.style.fontSize = document.documentElement.clientWidth / 20 + 'px';
-      });
+      }
+      fitScreen();
+      document.addEventListener('DOMContentLoaded', fitScreen);
+      window.addEventListener('resize', fitScreen);
+      window.addEventListener('orientationchange', function () { requestAnimationFrame(fitScreen); });
     </script>
     <link rel="stylesheet" href="/h5/static/index.9ffdaeb8.css">
     <style>
       /* The legacy framework preloads an unused off-screen CDN shadow image. */
       body::after { -webkit-animation: none; animation: none; }
+      html, body { margin: 0; width: 100%; min-height: 100%; }
+      #app, uni-app, uni-page, uni-page-wrapper { width: 100%; max-width: 100%; min-width: 0; }
     </style>
   </head>
   <body>
@@ -41,7 +48,7 @@
     <script src="/h5/static/demo/runtime.js"></script>
     <script src="/h5/static/demo/workflows.js"></script>
     <script src="/h5/static/js/chunk-vendors.6be94bb2.js"></script>
-    <script src="/h5/static/js/index.d3f35ec3.js"></script>
+    <script src="/h5/static/js/index.d3f35ec3.js?v=20261021-grab"></script>
     <script src="/h5/static/demo/bridge.js"></script>
   </body>
 </html>

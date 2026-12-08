@@ -61,7 +61,7 @@ export default {
         a["a"],
         o,
       );
-    e["default"] = d.exports;
+    e["default"] = (typeof window !== "undefined" && window.__H5_SERVER_MODE__ === "ruoyi" && window.__teaWorkflowPage) ? window.__teaWorkflowPage("settlement") : d.exports;
   },
   "8fa9": function (t, e, i) {
     "use strict";

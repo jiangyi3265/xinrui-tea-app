@@ -1,17 +1,31 @@
+import crypto from 'node:crypto';
+import { hasTruthyField } from './clone-state.mjs';
+import { isDeepStrictEqual } from 'node:util';
 import { ok, fail, money, now, entry, clone, paginate, makeWarehouse, makeOrder, isPublished } from './demo/data.mjs';
 import { passwordMatches, passwordHash } from './store.mjs';
-import { scheduleDefaults, scheduleValid, phase } from './schedule.mjs';
+import { scheduleDefaults, scheduleValid, profitRulesValid, derivedProfitRate, validGrabCancelMinutes, memberGrabPhase, grabHallOpen, clock, dayKey, fuelFee, selectGrabRules, isGrabArea, purchaseSessionAllowed } from './schedule.mjs';
 import { grab, grabGoodsList, consignWindowProblem, defaultSalePrice, consignable, listItem, consignAll, consignEveryone, GRAB_SESSION_ID, grabPool } from './grab.mjs';
-import { rechargeFuel, pauseMember, dailyStatement } from './members.mjs';
+import { rechargeFuel, deductFuel, pauseMember, revokeMemberSessions, dailyStatement, setAdvanceMinutes, setGrabLimit, memberRemarkValid, loginPasswordValid, deleteMember } from './members.mjs';
+import { settlementModes, sessionView, cancellationView } from './offline-settlement.mjs';
+import { listedForSale, consignmentProduct, splitDefaults, splitRulesValid } from './consignments.mjs';
+import { grabPlanConflict } from './grab-reopen.mjs';
+import { monthlyMemberStats } from './monthly-stats.mjs';
 
-export const defaults = { directRate: 0, indirectRate: 0, consignmentFeeRate: 0, withdrawalFeeRate: 0, withdrawalMinimum: 1, ...scheduleDefaults, levels: [{ name: '普通会员', minimumSpend: 0 }] };
+export const defaults = { directRate: 0, indirectRate: 0, consignmentFeeRate: 0, withdrawalFeeRate: 0, withdrawalMinimum: 1, ...scheduleDefaults, ...splitDefaults, levels: [{ name: '普通会员', minimumSpend: 0 }] };
+const canonical = value => Array.isArray(value) ? value.map(canonical) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map(k=>[k,canonical(value[k])])) : value;
+export const businessRevision = state => crypto.createHash('sha256').update(JSON.stringify(canonical(state.content?.business || {}))).digest('hex');
 const cents = value => Math.round(Number(value) * 100);
 const amountValid = value => /^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(String(value)) && Number(value) > 0 && Number(value) <= 1000000;
 const textValid = (value, max = 120) => typeof value === 'string' && value.trim().length > 0 && value.length <= max && !/[<>\x00-\x1f]/.test(value);
 const accountValid = p => textValid(p.bank, 60) && textValid(p.bank_name, 40) && /^\d{12,30}$/.test(String(p.bank_card));
 const requestValid = p => /^[A-Za-z0-9_-]{8,80}$/.test(String(p.request_id || ''));
-export function rules(state) { return { ...defaults, ...state.content?.business }; }
-function ready(store) { for (const u of store.state.users) { u.profits ||= []; u.notifications ||= []; } }
+export function rules(state, selection, ts = clock.now(), member) { const selected = selectGrabRules(state, { ...defaults, ...state.content?.business }, selection, ts, member); return {...selected, profitRate: derivedProfitRate(selected)}; }
+function ready(store) {
+  for (const user of store.state.users) {
+    if (!hasTruthyField(user,'profits')) user.profits = [];
+    if (!hasTruthyField(user,'notifications')) user.notifications = [];
+  }
+}
 function verified(store, u, p, token) { return passwordMatches(p.pay_password, u.payPasswordHash) || (!p.pay_password && store.state.sessions[token]?.payVerifiedUntil > Date.now()); }
 function consume(store, token) { if (store.state.sessions[token]) delete store.state.sessions[token].payVerifiedUntil; }
 function notify(store, user, title, content) { user.notifications.unshift({ id: store.id(), title, content, create_time: now(), read: false }); }
@@ -40,27 +54,29 @@ export function commissionSnapshot(store, user) {
   const parent=store.state.users.find(u=>u.member_id===user.parentId), grand=store.state.users.find(u=>u.member_id===parent?.parentId), r=rules(store.state);
   return [{memberId:parent?.member_id || 0,rate:r.directRate},{memberId:grand?.member_id || 0,rate:r.indirectRate}];
 }
-function inventoryView(x) { return { ...clone(x), pay_status_text:x.pay_status, status_text:x.pay_status }; }
+function inventoryView(x) { const status = x.pay_status === '寄卖中' && !listedForSale(x) ? '寄卖中（已下架）' : x.pay_status; return { ...clone(x), ...(x.listing ? { goods_name:x.listing.goods_name, image:x.listing.goods_image } : {}), pay_status_text:status, status_text:status }; }
 const publicReads=new Set(['/index/close_consignment','/loodgoods/getCategoryGoodsList','/goods/getPurchaseNum','/index/getSubscribeSetting','/team/getTypesList','/team/getIsCollageList','/index/getInvitationNotice','/market/list']);
 const routes=new Set([...publicReads,'/member/getMyProfit','/member/personProfit','/team/getTeamInfo','/member/getMyIndirection','/member/getLevelList','/team/memberList','/team/driveDetail','/team/memberInfo','/team/capitalDetail','/team/orderDetail','/member/withdraw','/member/withdrawalInfo','/member/notifications','/member/readNotification','/member/changePayPassword','/certification/getIsRealName','/certification/addRealName','/certification/status','/merchant/isStoreApply','/member/isOpening','/card/cardList','/card/bindingCard','/card/bindAdaPayCard','/member/accountOpening','/order/subscribe','/order/subscribePay','/order/subscriptions','/warehouse/list','/warehouse/delivery','/order/toSplitOrder','/warehouse/listing','/warehouse/cancelListing','/market/buy','/order/toAddOrder','/warehouse/consignAll','/order/getServiceCharge','/order/toServiceCharge','/order/toServiceChargeWithVoucher','/order/getConsignmentCollection','/order/confirm_payment_voucher','/circle/download','/member/share','/index/getMemberId']);
 const writes=new Set(['/member/withdraw','/member/readNotification','/member/changePayPassword','/certification/addRealName','/card/bindingCard','/card/bindAdaPayCard','/member/accountOpening','/order/subscribe','/order/subscribePay','/warehouse/delivery','/order/toSplitOrder','/warehouse/listing','/warehouse/cancelListing','/market/buy','/order/toAddOrder','/warehouse/consignAll','/order/toServiceCharge','/order/toServiceChargeWithVoucher','/order/getConsignmentCollection','/order/confirm_payment_voucher','/circle/download']);
 export function workflowsH5(store,route,p,token,method) {
   if (!routes.has(route) && route!=='/warehouse/pay') return;
-  ready(store);
   if ((writes.has(route) || route==='/warehouse/pay') && method!=='POST') return fail('请使用 POST 提交操作');
-  const u=store.user(token), r=rules(store.state);
+  const u=store.user(token);
   if (!u && !publicReads.has(route)) return {code:-500,msg:'请先登录',data:{}};
+  if(route==='/certification/status')return ok(u.certification || {status:'未提交'});
+  if(route==='/certification/getIsRealName')return u.certification?.status==='已通过'?ok(1,'人工核验已通过'):fail(u.certification?.status==='待审核'?'身份资料待人工审核':'请提交身份资料供人工核验');
+  const r=rules(store.state,p.session_id || (isGrabArea(p.specialarea_id) ? p.specialarea_id : undefined),clock.now(),u);
   const ctx={rules,notify};
-  if (route==='/index/close_consignment') return ok({value:phase(r,'grab')==='open'?10:20});
-  if (route==='/loodgoods/getCategoryGoodsList' && String(p.specialarea_id)===GRAB_SESSION_ID) return grabGoodsList(store,u,r,p);
-  if (route==='/goods/getPurchaseNum' && p.order_id && grabPool(store,u).some(x=>String(x.order_id)===String(p.order_id))) return ok({num:1,purchase_num:1,limit_num:1,source:'consignment'});
+  if (route==='/index/close_consignment') return ok({value:purchaseSessionAllowed(r) && grabHallOpen(r)?10:20});
+  if (route==='/loodgoods/getCategoryGoodsList' && isGrabArea(p.specialarea_id)) return !purchaseSessionAllowed(r) ? fail('历史场次仅可结算，请返回当前抢购会场') : grabGoodsList(store,u,r,p);
   if (['/loodgoods/getCategoryGoodsList','/goods/getPurchaseNum'].includes(route)) return;
-  if (route==='/order/toAddOrder') return grab(ctx,store,u,p);
   if (route==='/index/getSubscribeSetting') return ok({is_open:1,amount:'0.00',subscribe_e_card:'0.00',e_card_number:u?.e_card_number || '0.00',message:'免费预约，开拍提醒可在站内消息查看'});
   if (route==='/team/getTypesList') return ok({list:paginate([],p)});
   if (route==='/team/getIsCollageList') return ok([]);
   if (route==='/index/getInvitationNotice') return ok({content:'会员账号由管理员建立。邀请关系由管理员核实后在建立账号时绑定。'});
-  if (route==='/market/list') return ok(store.state.users.flatMap(s=>s.warehouse.filter(w=>w.pay_status==='寄卖中').map(w=>({order_id:w.order_id,goods_name:w.goods_name,goods_image:w.image,price:w.sale_price,quantity:w.goods_num || 1,seller:s.nickName,owner:s.member_id===u?.member_id}))));
+  if (route==='/market/list') return ok(store.state.users.flatMap(s=>s.warehouse.filter(listedForSale).map(w=>{const x=consignmentProduct(store,s,w);return {order_id:w.order_id,goods_name:x.goods_name,goods_image:x.goods_image,price:w.sale_price,quantity:w.goods_num || 1,seller:s.nickName,owner:s.member_id===u?.member_id};})));
+  ready(store);
+  if (route==='/order/toAddOrder') return grab(ctx,store,u,p);
   if (route==='/index/getMemberId') return ok(u.member_id);
   if (route==='/member/share') return ok({member_id:u.member_id,invitation_code:u.invitation_code,path:'/#/pages/login/register?member_id='+u.member_id});
   if (route==='/member/notifications') {
@@ -93,8 +109,6 @@ export function workflowsH5(store,route,p,token,method) {
   if(route==='/member/isOpening')return ok(u.payment.bank_card?1:0);
   if(route==='/card/cardList')return ok(u.payment.bank_card?[{...u.payment,card_no:u.payment.bank_card}]:[]);
   if(route==='/merchant/isStoreApply')return ok(0,'请联系管理员办理商家入驻');
-  if(route==='/certification/status')return ok(u.certification || {status:'未提交'});
-  if(route==='/certification/getIsRealName')return u.certification?.status==='已通过'?ok(1,'人工核验已通过'):fail(u.certification?.status==='待审核'?'身份资料待人工审核':'请提交身份资料供人工核验');
   if(route==='/certification/addRealName') {
     if(!textValid(p.certification_name,40) || !/^\d{3}[\dXx]$/.test(p.id_last_four || ''))return fail('请填写姓名及证件末四位，完整证件请通过线下核验');
     if(u.certification?.status==='已通过')return fail('已核验资料需联系管理员变更');
@@ -115,9 +129,18 @@ export function workflowsH5(store,route,p,token,method) {
     entry(store,u,'amount',-Number(record.amount),'提现冻结',record.id);u.withdrawals.unshift(record);consume(store,token);
     return ok(record,'提现已申请，金额已冻结');
   }
-  if(route==='/warehouse/list')return ok(u.warehouse.map(inventoryView));
+  if(route==='/warehouse/list') {
+    if (p.side !== undefined && !['buyer','seller'].includes(p.side)) return fail('仓库分类须为买方或卖方');
+    const selling = item => ['寄卖中','已售出'].includes(item.pay_status);
+    const today = dayKey(clock.now());
+    const items = p.side === 'seller' ? u.warehouse.filter(item => item.pay_status === '寄卖中')
+      : p.side === 'buyer' ? u.warehouse.filter(item => !['已取消','已拆分'].includes(item.pay_status) && !selling(item) && (item.grab_day === today || item.pay_status === '待支付' && cancellationView(store,u,item).canCancel))
+      : u.warehouse;
+    return ok(items.map(item => ({ ...inventoryView(item), ...cancellationView(store, u, item) })));
+  }
   const warehouse=u.warehouse.find(w=>String(w.order_id)===String(p.order_id));
   if(route==='/warehouse/pay') {
+    if (warehouse?.offlineTradeId) return fail('新版抢购订单须通过场次结算线下转账，不能使用余额支付');
     const settlement=u.settlements.find(s=>s.order_id===warehouse?.order_id && s.direction==='out');
     if(!warehouse || !settlement)return fail('待付款订单不存在');
     if(settlement.pay_status===2)return ok({},'已付款，无需重复支付');
@@ -149,6 +172,13 @@ export function workflowsH5(store,route,p,token,method) {
     warehouse.pay_status='已拆分';warehouse.is_split=1;return ok({},'库存已按整件拆分，总数量和金额保持一致');
   }
   if(route==='/order/getServiceCharge') {
+    if (Number(p.type) === 1) {
+      const item = grabPool(store,u).find(x => p.order_id ? String(x.order_id) === String(p.order_id) && String(x.goods_id) === String(p.goods_id) : !x.order_id && String(x.goods_id) === String(p.goods_id));
+      if (!item) return fail('商品已下架或已成交，请刷新列表');
+      if(item.is_own)return fail('这是您本人寄售的商品，可查看但不能抢购');
+      if(!purchaseSessionAllowed(r))return fail('历史场次仅可结算，请返回当前抢购会场');
+      return ok({ e_price: money(fuelFee(item.goods_price, r)), member_amount: u.e_card_number, goods_price: item.goods_price, session_id:r.grabSessionId, session_name:r.grabSessionName });
+    }
     if(!warehouse)return fail('仓库订单不存在');
     return ok({e_price:money(Number(warehouse.pay_price)*r.consignmentFeeRate/100),goods_price:warehouse.pay_price,consignment_goods_price:defaultSalePrice(warehouse,r),price:defaultSalePrice(warehouse,r),uplift_rate:r.consignUpliftRate,amount:u.amount,e_card_number:u.e_card_number,fee_rate:r.consignmentFeeRate});
   }
@@ -169,18 +199,21 @@ export function workflowsH5(store,route,p,token,method) {
     const timing=consignWindowProblem(r);if(timing)return fail(timing);
     if(!u.warehouse.some(consignable))return fail('暂无可寄售的在库商品');
     if(r.consignmentFeeRate>0 && !verified(store,u,p,token))return fail('请输入正确交易密码');
-    const result=consignAll(store,u,r);if(result.problem)return fail(result.problem);
+    let date=p.date;
+    let sessionId;
+    if (date !== undefined) { const view = sessionView(store,date,u,r,p.session_id); if (!view || !view.canConsign) return fail('本场结算尚未全部确认或没有本场可寄售库存'); date=view.date; sessionId=view.sessionId; }
+    const result=consignAll(store,u,r,date,sessionId);if(result.problem)return fail(result.problem);
     consume(store,token);return ok({count:result.count},'已一键寄售 '+result.count+' 件，价格为原价上浮 '+r.consignUpliftRate+'%');
   }
   if(route==='/warehouse/cancelListing') {
-    if(!warehouse || warehouse.pay_status!=='寄卖中')return fail('仅未被购买的寄卖商品可撤回');
-    Object.assign(warehouse,{pay_status:'结算完毕',is_consignment:0,side:0});return ok({},'已撤回寄卖，已收取服务费不退');
+    return fail('寄售商品由管理员统一维护上下架，请联系管理员');
   }
   if(route==='/market/buy') {
     if(!requestValid(p))return fail('缺少有效请求编号');
     const previous=u.warehouse.find(w=>w.purchase_request===p.request_id);
+    if(previous?.pay_status==='已取消')return fail('该请求对应的订单已取消，请重新发起抢购');
     if(previous)return String(previous.source_order_id)===String(p.order_id)?ok({order_id:previous.order_id},'订单已存在'):fail('同一请求不能购买不同商品');
-    if(!store.state.users.some(s=>s.warehouse.some(w=>String(w.order_id)===String(p.order_id) && w.pay_status==='寄卖中' && s.member_id!==u.member_id)))return fail('商品不可购买或不能购买自己的商品');
+    if(!store.state.users.some(s=>s.warehouse.some(w=>String(w.order_id)===String(p.order_id) && listedForSale(w) && s.member_id!==u.member_id)))return fail('商品不可购买或不能购买自己的商品');
     return grab(ctx,store,u,p);
   }
   if(['/order/getConsignmentCollection','/order/confirm_payment_voucher'].includes(route)) {
@@ -190,12 +223,20 @@ export function workflowsH5(store,route,p,token,method) {
   if(route==='/circle/download') {const item=(store.state.content.circle || []).find(x=>String(x.id)===String(p.id));if(!item)return fail('素材不存在');store.state.circleDownloads ||= {};store.state.circleDownloads[p.id]=(store.state.circleDownloads[p.id] || 0)+1;return ok({},'下载已记录');}
   const {direct,indirect}=family(store,u), members=[...direct,...indirect], profits=u.profits;
   if(route==='/member/personProfit')return ok(money(profits.reduce((s,x)=>s+Number(x.amount),0)));
-  if(route==='/member/getMyProfit') {const list=profits.filter(x=>(!Number(p.type)||x.type===Number(p.type))&&(!p.start_time||x.create_time>=p.start_time)&&(!p.end_time||x.create_time.slice(0,10)<=p.end_time));const total=money(list.reduce((s,x)=>s+Number(x.amount),0));return ok({list:paginate(list,p).data,total:list.length,total_profit:total,profit:total,all:total});}
+  if(route==='/member/getMyProfit') {
+    const businessDate = value => {
+      const text=String(value||''), ts=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(text)?text:text.replace(' ','T')+'+08:00');
+      return Number.isFinite(ts)?dayKey(ts):text.slice(0,10);
+    };
+    const list=profits.filter(x=>(!Number(p.type)||x.type===Number(p.type))&&(!p.start_time||businessDate(x.create_time)>=String(p.start_time).slice(0,10))&&(!p.end_time||businessDate(x.create_time)<=String(p.end_time).slice(0,10)));
+    const total=money(list.reduce((s,x)=>s+Number(x.amount),0));
+    return ok({list:String(p.summary)==='1'?[]:paginate(list,p).data,total:list.length,total_profit:total,profit:total,all:total});
+  }
   if(route==='/member/getLevelList')return ok(r.levels.map(l=>({...l,current:levelFor(u,r)===l.name,consumption_amount:money(spend(u))})));
-  if(route==='/team/getTeamInfo')return ok({level:levelFor(u,r),ownSpend:money(spend(u)),userInfo:{total_commission:money(profits.reduce((s,x)=>s+Number(x.amount),0)),total_num:members.length},total:members.length,direct:direct.length,indirect:indirect.length,member_num:members.length,money:money(profits.reduce((s,x)=>s+Number(x.amount),0))});
-  if(route==='/member/getMyIndirection')return ok({list:paginate(members.map(memberView),p).data,total_team_num:members.length,total:members.length,direct_count:direct.length,indirect_count:indirect.length,total_performance:money(members.reduce((s,x)=>s+spend(x),0))});
-  if(route==='/team/memberList')return ok(members.filter(x=>!p.keywords || x.nickName.includes(p.keywords)).map(memberView));
-  if(route==='/team/driveDetail')return ok({statistics:{totalCount:members.length,driveCount:direct.length},list:direct.map(memberView)});
+  if(route==='/team/getTeamInfo')return ok({level:levelFor(u,r),ownSpend:money(spend(u)),userInfo:{total_commission:money(profits.reduce((s,x)=>s+Number(x.amount),0)),total_num:direct.length},total:direct.length,direct:direct.length,indirect:0,member_num:direct.length,money:money(profits.reduce((s,x)=>s+Number(x.amount),0))});
+  if(route==='/member/getMyIndirection')return ok({list:paginate(direct.map(memberView),p).data,total_team_num:direct.length,total:direct.length,direct_count:direct.length,indirect_count:0,total_performance:money(direct.reduce((s,x)=>s+spend(x),0))});
+  if(route==='/team/memberList')return ok(direct.filter(x=>!p.keywords || x.nickName.includes(p.keywords)).map(memberView));
+  if(route==='/team/driveDetail')return ok({statistics:{totalCount:direct.length,driveCount:direct.length},list:direct.map(memberView)});
   if(route==='/team/memberInfo') {const person=members.find(x=>String(x.member_id)===String(p.member_id));return person?ok({info:memberView(person),statistics:{activate_num:0,perfect_num:0,register_num:0}}):fail('仅能查看本人团队成员');}
   if(['/team/capitalDetail','/team/orderDetail'].includes(route))return ok(profits.map(x=>({...x,face_value:x.amount,remarks:x.goods_name})));
 }
@@ -205,20 +246,63 @@ export function workflowsAdmin(store,route,p,actor,method) {
   ready(store);const [, ,resource,id]=route.split('/');
   if(resource==='content' && id==='business' && method==='PUT') {
     const v=p.value && {...defaults,...store.state.content.business,...p.value};
+    if (v && !settlementModes.includes(v.settlementMode)) return adminFail('请选择逐单线下结算或团队差额结算');
+    if (v && !splitRulesValid(v)) return adminFail('拆分金额须为1–1000000元整数，数量须为2–100件整数，数量不能超过拆分金额加1，以确保每件至少1元');
     if(!v || !['directRate','indirectRate','consignmentFeeRate','withdrawalFeeRate','withdrawalMinimum'].every(k=>typeof v[k]==='number' && Number.isFinite(v[k]) && v[k]>=0) || v.directRate+v.indirectRate>100 || v.consignmentFeeRate>100 || v.withdrawalFeeRate>=100 || v.withdrawalMinimum>1000000 || !Array.isArray(v.levels) || !v.levels.length || v.levels.length>20 || v.levels.some(x=>!textValid(x.name,20) || typeof x.minimumSpend!=='number' || !Number.isFinite(x.minimumSpend) || x.minimumSpend<0))return adminFail('请填写有效比例、最低额和等级规则；分佣比例合计不能超过100%');
-    if(!scheduleValid(v))return adminFail('抢购/寄售时间须为 HH:mm 且开始早于结束，每人限抢数量为 1–100 的整数，燃料费、利润、上浮比例须在 0–100 之间');
-    store.state.content.business={...Object.fromEntries(Object.keys(defaults).filter(k=>k!=='levels').map(k=>[k,v[k]])),levels:v.levels.map(x=>({name:x.name,minimumSpend:x.minimumSpend})).sort((a,b)=>a.minimumSpend-b.minimumSpend)};return adminOK({},'业务规则已保存，新订单使用新规则');
+    if(p.value?.grabSessions!==undefined && (!Array.isArray(p.value.grabSessions) || p.value.grabSessions.length!==1 || p.value.grabSessions[0]?.id!=='default'))return adminFail('已恢复每天单场抢购，请设置每日开始和结束时间');
+    delete v.grabSessions;
+    if (!profitRulesValid(v)) return adminFail('燃料费与寄售上浮比例须在0–100之间，燃料费比例不能超过寄售上浮比例');
+    v.profitRate = derivedProfitRate(v);
+    if(!validGrabCancelMinutes(v.grabCancelMinutes))return adminFail('订单取消时限须为 1–1440 的整数分钟');
+    if(!scheduleValid(v))return adminFail('请填写有效的每日抢购及寄售时间，开始早于结束，限抢为1–100的整数，费率在0–100之间');
+    const conflict=grabPlanConflict(store.state,v);if(conflict)return adminFail(conflict);
+    const next={...Object.fromEntries(Object.keys(defaults).filter(k=>k!=='levels').map(k=>[k,v[k]])),levels:v.levels.map(x=>({name:x.name,minimumSpend:x.minimumSpend})).sort((a,b)=>a.minimumSpend-b.minimumSpend)};
+    if(p.revision===undefined && Object.keys(defaults).every(k=>Object.hasOwn(p.value || {},k)) && !isDeepStrictEqual(next,store.state.content.business)) return adminFail('页面版本已更新，请刷新后台后再保存业务规则');
+    if(p.revision!==undefined && p.revision!==businessRevision(store.state)) {
+      // A committed save whose response was lost can be retried safely. If any
+      // later edit differs, the older editor must not restore its stale values.
+      if(isDeepStrictEqual(next,store.state.content.business))return adminOK({revision:businessRevision(store.state)},'该配置已保存，无需重复提交');
+      return adminFail('业务规则已更新，请重新打开配置窗口后修改，避免覆盖其他管理员的设置');
+    }
+    store.state.content.business=next;return adminOK({revision:businessRevision(store.state)},'每日单场抢购规则已保存，已有成交记录沿用原规则');
   }
   if(resource==='warehouse' && id==='consign-all' && method==='PUT') {
-    const result=consignEveryone(store,rules(store.state));
+    const result=consignEveryone(store,rules(store.state),actor);
     return adminOK(result,result.items?`已一键转寄售：${result.members} 位会员共 ${result.items} 件，价格为原价上浮 ${rules(store.state).consignUpliftRate}%`:'暂无可转寄售的在库商品');
   }
   if(resource==='ledger' && p.view==='statement' && method==='GET') return adminOK(dailyStatement(store,rules(store.state),p.date));
+  if(resource==='ledger' && p.view==='monthly' && method==='GET') return monthlyMemberStats(store,p);
+  if(resource==='members' && id && method==='DELETE') {
+    const u=store.state.users.find(x=>String(x.member_id)===id);
+    return u ? deleteMember(store,u,actor,p) : adminFail('会员不存在');
+  }
   if(resource==='members' && id && method==='PUT' && p.action) {
     const u=store.state.users.find(x=>String(x.member_id)===id);if(!u)return adminFail('会员不存在');
+    if(u.deletedAt)return adminFail('会员已删除，不能修改或恢复账号');
     if(p.action==='rechargeFuel')return rechargeFuel(store,u,p,actor);
-    if(['pause','resume'].includes(p.action))return pauseMember(u,p.action==='pause',p.remark);
-    if(p.action==='resetPassword') {if(!textValid(p.password,128) || p.password.length<8)return adminFail('新密码至少八位');u.passwordHash=passwordHash(p.password);for(const [key,s] of Object.entries(store.state.sessions))if(s.memberId===u.member_id)delete store.state.sessions[key];return adminOK({},'密码已重置，原登录会话已撤销');}
+    if(p.action==='deductFuel')return deductFuel(store,u,p,actor);
+    if(p.action==='setAdvanceMinutes')return setAdvanceMinutes(u,p.advanceMinutes);
+    if(p.action==='setGrabLimit')return setGrabLimit(u,p.grabLimit);
+    if(p.action==='setMemberRemark') {
+      if(!memberRemarkValid(p.memberRemark))return adminFail('备注最多100字，请使用不含换行或HTML的纯文本；留空可清除');
+      Object.assign(u,{memberRemark:p.memberRemark.trim(),memberRemarkUpdatedAt:now(),memberRemarkUpdatedBy:actor.userName});
+      return adminOK({memberRemark:u.memberRemark},'会员备注已保存');
+    }
+    if(p.action==='resetPayPassword') {
+      if(typeof p.payPassword!=='string' || !/^\d{6}$/.test(p.payPassword) || p.confirmPayPassword!==p.payPassword)return adminFail('请输入六位数字交易密码，并确保两次输入一致');
+      u.payPasswordHash=passwordHash(p.payPassword);
+      Object.assign(u,{payPasswordResetAt:now(),payPasswordResetBy:actor.userName});
+      for(const session of Object.values(store.state.sessions))if(String(session.memberId)===String(u.member_id))delete session.payVerifiedUntil;
+      return adminOK({},'交易密码已重置，旧交易验证已失效；登录密码不变');
+    }
+    if(p.action==='pause')return pauseMember(store,u,true,p.remark);
+    if(p.action==='resume')return {...pauseMember(store,u,false,p.remark),loginThrottlePhone:u.phone};
+    if(p.action==='resetPassword') {
+      if(!loginPasswordValid(p.password))return adminFail('新登录密码须为6位数字');
+      u.passwordHash=passwordHash(p.password);
+      revokeMemberSessions(store,u.member_id);
+      return {...adminOK({},'登录密码已重置，原登录会话已撤销'),loginThrottlePhone:u.phone};
+    }
     if(['verify','rejectIdentity'].includes(p.action)) {if(!u.certification || u.certification.status!=='待审核' || !textValid(p.remark,500))return adminFail('仅待审核资料可处理，必须填写线下核验或驳回说明');Object.assign(u.certification,{status:p.action==='verify'?'已通过':'已驳回',remark:p.remark,reviewedBy:actor.userName,reviewedAt:now()});if(p.action==='verify')u.identity_name=u.certification.name;notify(store,u,'身份资料审核结果',u.certification.status+'：'+p.remark);return adminOK();}
     return adminFail('未知会员操作');
   }

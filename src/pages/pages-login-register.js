@@ -175,7 +175,7 @@ export default {
                           ? t("v-uni-input", {
                               staticClass: "login-input login-input-pwd",
                               attrs: {
-                                placeholder: "请输入密码",
+                                placeholder: "请输入6位数字密码", maxlength: "6", inputmode: "numeric",
                                 "placeholder-style": "color:#b8bcc8",
                                 type: "checkbox",
                               },
@@ -199,7 +199,7 @@ export default {
                                 ],
                                 staticClass: "login-input login-input-pwd",
                                 attrs: {
-                                  placeholder: "请输入密码",
+                                  placeholder: "请输入6位数字密码", maxlength: "6", inputmode: "numeric",
                                   "placeholder-style": "color:#b8bcc8",
                                   type: "radio",
                                 },
@@ -221,7 +221,7 @@ export default {
                                 ],
                                 staticClass: "login-input login-input-pwd",
                                 attrs: {
-                                  placeholder: "请输入密码",
+                                  placeholder: "请输入6位数字密码", maxlength: "6", inputmode: "numeric",
                                   "placeholder-style": "color:#b8bcc8",
                                   type: e.pwd1Visible ? "text" : "password",
                                 },
@@ -274,7 +274,7 @@ export default {
                           ? t("v-uni-input", {
                               staticClass: "login-input login-input-pwd",
                               attrs: {
-                                placeholder: "请输入重新输入密码",
+                                placeholder: "请再次输入6位数字密码", maxlength: "6", inputmode: "numeric",
                                 "placeholder-style": "color:#b8bcc8",
                                 type: "checkbox",
                               },
@@ -298,7 +298,7 @@ export default {
                                 ],
                                 staticClass: "login-input login-input-pwd",
                                 attrs: {
-                                  placeholder: "请输入重新输入密码",
+                                  placeholder: "请再次输入6位数字密码", maxlength: "6", inputmode: "numeric",
                                   "placeholder-style": "color:#b8bcc8",
                                   type: "radio",
                                 },
@@ -322,7 +322,7 @@ export default {
                                 ],
                                 staticClass: "login-input login-input-pwd",
                                 attrs: {
-                                  placeholder: "请输入重新输入密码",
+                                  placeholder: "请再次输入6位数字密码", maxlength: "6", inputmode: "numeric",
                                   "placeholder-style": "color:#b8bcc8",
                                   type: e.pwd2Visible ? "text" : "password",
                                 },
@@ -670,6 +670,7 @@ export default {
         },
         zcdl: function () {
           var e = this;
+          if (window.__H5_SERVER_MODE__ === "ruoyi" && !/^\d{6}$/.test(this.password || "")) { this.$tip("请设置6位数字登录密码"); return; }
           if (this.chooseflag)
             if ("1" != this.register_verify || this.code) {
               var i = {

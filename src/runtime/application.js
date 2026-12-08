@@ -448,26 +448,37 @@ export default {
         n = r.default.url + n;
         var a = uni.getStorageSync("TOKEN");
         return new Promise(function (r, i) {
-          (console.log("url11111", n),
-            uni
-              .request({
+          var settled = false, task;
+          function finish(error, response) {
+            if (settled) return;
+            settled = true;
+            clearTimeout(watchdog);
+            uni.stopPullDownRefresh();
+            error ? i(error) : r(response);
+          }
+          // Some embedded browsers fail to deliver the native timeout callback.
+          // The watchdog also settles the promise in that case.
+          var watchdog = setTimeout(function () {
+            finish(new Error("请求超时，请稍后重试"));
+            if (task && task.abort) task.abort();
+          }, 32000);
+          try {
+            task = uni.request({
                 method: o,
                 url: n,
                 header: { token: a, Version: "102" },
                 data: e,
-              })
-              .then(function (n) {
-                uni.stopPullDownRefresh();
-                var e = (0, A.default)(n, 2),
-                  o = (e[0], e[1]);
-                if (e[0]) { i(e[0]); return; }
-                if (!o || !o.data || typeof o.data !== 'object' || o.data.code === undefined) { i(new Error('接口响应格式异常')); return; }
-                (r(o), o.data.code);
-              })
-              .catch(function (n) {
-                uni.stopPullDownRefresh();
-                i(n);
-              }));
+                timeout: 30000,
+                success: function (response) {
+                  if (response.statusCode < 200 || response.statusCode >= 300) {
+                    finish(new Error("服务暂时繁忙，请稍后重试"));
+                  } else if (!response.data || typeof response.data !== "object" || response.data.code === undefined) {
+                    finish(new Error("接口响应格式异常"));
+                  } else finish(null, response);
+                },
+                fail: function (error) { finish(error); },
+            });
+          } catch (error) { finish(error); }
         });
       };
     e.default = i;
@@ -3175,6 +3186,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "分销中心",
                     }),
                   },
@@ -3198,6 +3210,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "团队管理",
                     }),
                   },
@@ -3221,6 +3234,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "个人详情",
                     }),
                   },
@@ -3244,6 +3258,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "好友明细",
                     }),
                   },
@@ -3336,6 +3351,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "发圈",
                     }),
                   },
@@ -3406,6 +3422,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "支付密码",
                     }),
                   },
@@ -3700,6 +3717,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "委托上架",
                     }),
                   },
@@ -3723,6 +3741,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "线下支付",
                       navigationBarBackgroundColor: "#ff4444",
                       navigationBarTextStyle: "black",
@@ -3887,6 +3906,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "订单详情",
                     }),
                   },
@@ -4002,6 +4022,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "设置收款码",
                     }),
                   },
@@ -4025,6 +4046,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "设置收款码",
                     }),
                   },
@@ -4217,6 +4239,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "提现记录",
                     }),
                   },
@@ -4310,6 +4333,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "充值",
                       titleNView: {
                         buttons: [
@@ -4343,6 +4367,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "余额充值",
                     }),
                   },
@@ -4435,6 +4460,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "充值",
                     }),
                   },
@@ -4481,6 +4507,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "邀请",
                     }),
                   },
@@ -4504,6 +4531,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "团队数据",
                     }),
                   },
@@ -4665,6 +4693,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "修改密码",
                     }),
                   },
@@ -4711,6 +4740,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "签约中心",
                     }),
                   },
@@ -4840,6 +4870,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "场次结算",
                       enablePullDownRefresh: !1,
                     }),
@@ -4888,6 +4919,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "绑定银行卡",
                       enablePullDownRefresh: !1,
                     }),
@@ -4912,6 +4944,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "开户",
                       enablePullDownRefresh: !1,
                     }),
@@ -4936,6 +4969,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "新增银行卡",
                       enablePullDownRefresh: !1,
                     }),
@@ -4984,6 +5018,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "开户",
                       enablePullDownRefresh: !1,
                     }),
@@ -5008,6 +5043,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "新增银行卡",
                       enablePullDownRefresh: !1,
                     }),
@@ -5032,6 +5068,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "绑定银行卡",
                       enablePullDownRefresh: !1,
                     }),
@@ -5056,6 +5093,7 @@ export default {
                   "Page",
                   {
                     props: Object.assign({}, __uniConfig.globalStyle, {
+ navigationStyle: window.__H5_SERVER_MODE__ === "ruoyi" ? "custom" : "default",
                       navigationBarTitleText: "上传凭证",
                       enablePullDownRefresh: !1,
                     }),

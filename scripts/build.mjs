@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parse} from 'acorn';
@@ -6,6 +7,20 @@ import {build as bundle} from 'esbuild';
 import {writeDeploymentZip} from './deployment.mjs';
 import {validateReleaseBuild} from './release-policy.mjs';
 const root=fileURLToPath(new URL('..',import.meta.url));
+async function versionLoginChunk(jsDir, chunks) {
+  const login = chunks.find(chunk => chunk.source === 'src/pages/pages-login-login.js');
+  const entry = chunks.find(chunk => chunk.source === 'src/runtime/application.js');
+  const [name, originalHash] = login.file.split('.');
+  const bytes = await fs.readFile(path.join(jsDir, login.file));
+  const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 8);
+  const entryFile = path.join(jsDir, entry.file);
+  const loader = await fs.readFile(entryFile, 'utf8');
+  const mapping = JSON.stringify(name) + ':' + JSON.stringify(originalHash);
+  if (loader.split(mapping).length !== 2) throw new Error('Expected one login chunk mapping in the H5 loader');
+  // Open tabs may still request the original filename. New visits use the content hash.
+  await fs.writeFile(path.join(jsDir, name + '.' + hash + '.js'), bytes);
+  await fs.writeFile(entryFile, loader.replace(mapping, JSON.stringify(name) + ':' + JSON.stringify(hash)));
+}
 function assetPaths(source,ast){
   const edits=[];
   function walk(node){if(!node||typeof node!=='object')return;
@@ -34,6 +49,7 @@ export async function buildH5(outputDir=path.join(root,'dist')){
     const prefix=chunk.prefix.replaceAll('"/h5/"','(window.__H5_BASE__ || "/h5/")');
     await fs.writeFile(path.join(h5,'static/js',chunk.file),prefix+source.slice(node.start,node.end)+chunk.suffix);
   }
+  await versionLoginChunk(path.join(h5,'static/js'), chunks);
   await bundle({entryPoints:[path.join(root,'src/browser/runtime.mjs')],outfile:path.join(h5,'static/demo/runtime.js'),bundle:true,format:'iife',platform:'browser',target:['es2021'],minify:true,plugins:[{name:'browser-demo-store',setup(b){b.onResolve({filter:/store\.mjs$/},args=>args.importer.includes(path.sep+'server'+path.sep)?{path:path.join(root,'src/browser/store.mjs')}:undefined);}}]});
   await fs.copyFile(path.join(root,'src/demo-bridge.js'),path.join(h5,'static/demo/bridge.js'));
   await bundle({entryPoints:[path.join(root,'src/browser/workflows.js')],outfile:path.join(h5,'static/demo/workflows.js'),bundle:true,format:'iife',platform:'browser',target:['es2021'],minify:true});

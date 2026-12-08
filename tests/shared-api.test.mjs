@@ -8,15 +8,15 @@ function setup() {
   const store=createMemoryStore(state,()=>{},'shared');
   const admin=(route,p={},method='GET')=>sharedAdmin(store,'/tea'+route,p,{userName:'test',userId:1},method);
   const h5=(route,p={},token='',method='POST')=>sharedH5(store,route,p,token,method);
-  for(const i of [1,2]) admin('/members',{phone:'1380013800'+i,nickName:'测试'+i,password:'local-password',payPassword:'246810'},'POST');
-  const token=h5('/member/accountLogin',{phone:'13800138001',password:'local-password'}).data.token;
+  for(const i of [1,2]) admin('/members',{phone:'1380013800'+i,nickName:'测试'+i,password:'135790',payPassword:'246810'},'POST');
+  const token=h5('/member/accountLogin',{phone:'13800138001',password:'135790'}).data.token;
   return {store,admin,h5,token,user:state.users[0]};
 }
 test('shared shipment reminder persists once, reaches admin and rejects other owners or invalid states',()=>{
   const {h5,admin,token,user}=setup();
   const order={order_id:810,order_sn:'T810',status:'forwarding',pay_status:{value:20},goods:[]};
   user.orders.push(order);
-  const other=h5('/member/accountLogin',{phone:'13800138002',password:'local-password'}).data.token;
+  const other=h5('/member/accountLogin',{phone:'13800138002',password:'135790'}).data.token;
   assert.equal(h5('/order/remindShipment',{order_id:810},other).code,0);
   assert.equal(h5('/order/remindShipment',{order_id:810},token,'GET').code,0);
   const first=h5('/order/remindShipment',{order_id:810},token);
@@ -53,7 +53,7 @@ test('shared payment voucher waits for review and cannot cross-account or cross-
   h5('/_upload',{image},token); // private handler; real image decoding is tested over Java multipart.
   const id=h5('/recharge/toOrder',{custom_price:50,pay_image:image},token).data;
   assert.equal(user.score,'0.00');
-  const other=h5('/member/accountLogin',{phone:'13800138002',password:'local-password'}).data.token;
+  const other=h5('/member/accountLogin',{phone:'13800138002',password:'135790'}).data.token;
   h5('/_upload',{image},other);
   assert.equal(h5('/recharge/toOrder',{custom_price:50,pay_image:image},other).code,0);
   assert.equal(admin('/recharges/'+id,{action:'approve'},'PUT').code,200);

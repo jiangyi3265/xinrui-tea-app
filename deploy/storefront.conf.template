@@ -14,6 +14,9 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_read_timeout 30s;
     }
+    # Uni-app resolves uploaded /profile images under its /h5/ base as well.
+    location /profile/ { proxy_pass ${API_UPSTREAM}; }
+    location /h5/profile/ { proxy_pass ${API_UPSTREAM}/profile/; }
     location /h5/ { try_files $uri $uri/ =404; }
     location / { try_files $uri $uri/ /index.html; }
     location ~ /\. { deny all; }

@@ -591,6 +591,7 @@ export default {
                         : e(
                             "v-uni-view",
                             {
+                              style: t.detail.source === "consignment" ? { background: "#c92826" } : null,
                               class:
                                 t.detail.time_info.end_time > 0 && t.detail.time_info.new_time >
                                 t.detail.time_info.end_time
@@ -615,7 +616,9 @@ export default {
                                 "v-uni-view",
                                 { staticClass: "detail_right" },
                                 [
-                                  t.detail.auction && ["ended", "settled", "cancelled"].includes(t.detail.auction.status)
+                                  t.detail.time_info.is_grab_day === false
+                                    ? e("v-uni-view", [t._v(t.detail.time_info.closed_reason || "今日不开抢购")])
+                                    : t.detail.auction && ["ended", "settled", "cancelled"].includes(t.detail.auction.status)
                                     ? e("v-uni-view", [t._v("拍卖已结束")])
                                     : !t.detail.auction && !t.detail.time_info.end_time
                                     ? e("v-uni-view", [t._v("普通商品")])
@@ -626,7 +629,7 @@ export default {
                                         t.detail.time_info.end_time
                                       ? e("v-uni-view", [t._v("活动已结束")])
                                       : e("v-uni-view", [t._v("商品售卖中")]),
-                                  (!t.detail.auction || ["scheduled", "running"].includes(t.detail.auction.status)) && t.detail.time_info.end_time > t.detail.time_info.new_time
+                                  t.detail.time_info.is_grab_day !== false && (!t.detail.auction || ["scheduled", "running"].includes(t.detail.auction.status)) && t.detail.time_info.end_time > t.detail.time_info.new_time
                                     ? e(
                                         "v-uni-view",
                                         [
@@ -694,8 +697,12 @@ export default {
                       ],
                       1,
                     ),
-                    t.detail.auction
+                    t.grabRequestId && t.grabPendingOrder
+                      ? e("v-uni-view", { staticClass: "goqiang", on: { click: function () { t.paymoney(); } } }, [t._v("查询抢购结果")])
+                      : t.detail.auction
                       ? e("v-uni-view", { staticClass: "goqiang", on: { click: function () { t.paymoney(); } } }, [t._v(t.auctionButtonText())])
+                      : t.detail.time_info.is_grab_day === false
+                      ? e("v-uni-view", { staticClass: "goqiang nosell" }, [t._v(t.detail.time_info.closed_reason || "今日不开抢购")])
                       : t.detail.time_info.start_time > t.detail.time_info.new_time
                       ? e("v-uni-view", { staticClass: "goqiang" }, [
                           t._v("敬请期待"),
@@ -753,11 +760,11 @@ export default {
                       "v-uni-view",
                       [
                         e("v-uni-view", [
-                          t._v(t._s(t.zhuanpaiinfo.e_price) + "积分"),
+                          t._v(t._s(t.zhuanpaiinfo.e_price) + "元燃料费"),
                         ]),
                         e("v-uni-view", [
                           t._v(
-                            "(积分剩余：" +
+                            "(燃料费余额：" +
                               t._s(t.zhuanpaiinfo.member_amount) +
                               ")",
                           ),
@@ -1091,10 +1098,15 @@ export default {
           paymmflag: !1,
           auction: null,
           auctionBidSubmitting: !1,
+          grabSubmitting: !1,
+          grabRequestId: "",
+          grabPendingOrder: null,
+          grabSessionId: '',
         };
       },
       onLoad: function (t) {
         ((this.id = t.id || this.$route.query.id),
+          (this.grabSessionId = t.session_id || this.$route.query.session_id || ''),
           (this.order_id = t.order_id || this.$route.query.order_id),
           (this.category_id = t.category_id || this.$route.query.category_id));
       },
@@ -1106,6 +1118,7 @@ export default {
             type: 1,
             goods_id: this.id,
             order_id: this.order_id,
+            session_id: this.grabSessionId,
           }).then(function (i) {
             1 == i.data.code && (t.zhuanpaiinfo = i.data.data);
           }),
@@ -1127,6 +1140,7 @@ export default {
           }).catch(function () { t.$tip("场次信息读取失败，请重新进入页面"); });
         },
         auctionButtonText: function () {
+          if (this.grabRequestId && this.grabPendingOrder) return "查询抢购结果";
           var auction = this.detail && this.detail.auction;
           if (!auction) return "立即抢购";
           if (auction.status === "scheduled") return "敬请期待";
@@ -1140,6 +1154,29 @@ export default {
         },
         paymoney: function () {
           var t = this;
+          if (t.grabRequestId && t.grabPendingOrder) {
+            if (t.grabSubmitting) return;
+            t.grabSubmitting = !0;
+            t.submitConsignmentGrab(t.grabPendingOrder);
+            return;
+          }
+          if (t.detail && t.detail.source === "consignment" && typeof window !== "undefined" && window && window.__H5_SERVER_MODE__ === "ruoyi") {
+            if (t.grabSubmitting) return;
+            t.grabSubmitting = !0;
+            t.request("/order/getServiceCharge", { type: 1, goods_id: t.id, order_id: t.order_id, session_id:t.grabSessionId }).then(function (result) {
+              if (result.data.code !== 1) { t.grabSubmitting = !1; t.$tip(result.data.msg); return; }
+              var quote = result.data.data;
+              uni.showModal({ title: "确认抢购", content: "本批寄售价 ¥" + quote.goods_price + "，燃料费 ¥" + quote.e_price + "。货款在场次结束后线下结算。", confirmText: "确认抢购",
+                success: function (answer) {
+                  if (!answer.confirm) { t.grabSubmitting = !1; return; }
+                  t.grabRequestId = t.grabRequestId || crypto.randomUUID();
+                  t.grabPendingOrder = { goods_id: t.id, order_id: t.order_id, total_price: quote.goods_price, request_id: t.grabRequestId, session_id:quote.session_id };
+                  t.submitConsignmentGrab(t.grabPendingOrder);
+                }, fail: function () { t.grabSubmitting = !1; }
+              });
+            }).catch(function () { t.grabSubmitting = !1; t.$tip("燃料费读取失败，请重试"); });
+            return;
+          }
           var auction = t.detail && t.detail.auction;
           if (auction) {
             if (auction.status === "settled" && auction.isWinner && auction.settlementOrderId) {
@@ -1191,13 +1228,22 @@ export default {
             goods_id: this.id,
           }).then(function (i) {
             1 == i.data.code
-              ? t.request("/goods/getIsAuction", { goods_id: t.id }).then(function (i) {
+              ? t.request("/goods/getIsAuction", { goods_id: t.id, order_id: t.order_id }).then(function (i) {
                   1 == i.data.code ? (t.payflag = !0) : t.$tip(i.data.msg);
                 })
               : 0 == i.data.code
                 ? t.$tip(i.data.msg)
                 : t.$tip(i.data.msg);
           });
+        },
+        submitConsignmentGrab: function (payload) {
+          var t = this;
+          return t.request("/order/toAddOrder", payload).then(function (response) {
+            t.grabRequestId = "";
+            t.grabPendingOrder = null;
+            if (response.data.code === 1) uni.navigateTo({ url: "/pages/loot/sessionSettle?session_id=" + encodeURIComponent(response.data.data.session_id || payload.session_id || 'default') });
+            else { t.$tip(response.data.msg); t.refreshAuctionDetail(); }
+          }).catch(function () { t.$tip("抢购结果尚未确认，请点击查询抢购结果"); }).finally(function () { t.grabSubmitting = !1; });
         },
         inputVal: function (t) {
           this.numberpwd = t;
@@ -1216,6 +1262,7 @@ export default {
                 var e = Math.floor(1e3 * Math.random()) + 1e3;
                 setTimeout(function () {
                   t.request("/order/toAddOrder", {
+                    session_id: t.grabSessionId || t.zhuanpaiinfo.session_id,
                     order_id: t.order_id,
                     total_num: 1,
                     total_price: t.detail.goods_price,
@@ -1226,7 +1273,7 @@ export default {
                       ? ((t.zhifuflag = !1),
                         uni.navigateTo({
                           url:
-                            "/pages/order/submit?id=" +
+                            window.__H5_SERVER_MODE__ === "ruoyi" ? "/pages/loot/sessionSettle?session_id=" + encodeURIComponent(i.data.data.session_id || 'default') : "/pages/order/submit?id=" +
                             t.id +
                             "&order_id=" +
                             i.data.data,

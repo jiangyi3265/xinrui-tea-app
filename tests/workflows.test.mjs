@@ -4,15 +4,16 @@ import {createMemoryStore} from '../server/store.mjs';
 import {sharedAdmin,sharedH5} from '../server/shared-api.mjs';
 import {defaults} from '../server/workflows.mjs';
 import {clock} from '../server/schedule.mjs';
+import {confirmOffline} from './helpers/confirm-offline.mjs';
 // Business clock helper: Asia/Shanghai wall-clock time, e.g. at('09:31') is inside the default grab window.
 const at=(hm,day='2026-10-02')=>{clock.now=()=>Date.parse(day+'T'+hm+':00+08:00');};
 function setup(){
- const state={users:[],sessions:{},nextId:100,catalog:[],auctions:[],auctionBids:[],adminNotices:[],content:{}};
+ const state={users:[],sessions:{},nextId:100,catalog:[],auctions:[],auctionBids:[],adminNotices:[],content:{business:{grabSaturday:true,grabSunday:true}}};
  const store=createMemoryStore(state,()=>{},'shared');
  const admin=(route,p={},method='GET')=>sharedAdmin(store,'/tea'+route,p,{userName:'qa',userId:1},method);
  const h5=(route,p={},token='',method='POST')=>sharedH5(store,route,p,token,method);
- for(let i=0;i<3;i++)assert.equal(admin('/members',{phone:'1990000000'+i,nickName:'隔离测试'+i,password:'test-password',payPassword:'246810',invitationCode:i?state.users[i-1].invitation_code:''},'POST').code,200);
- const tokens=state.users.map(u=>h5('/member/accountLogin',{phone:u.phone,password:'test-password'}).data.token);
+ for(let i=0;i<3;i++)assert.equal(admin('/members',{phone:'1990000000'+i,nickName:'隔离测试'+i,password:'135790',payPassword:'246810',invitationCode:i?state.users[i-1].invitation_code:''},'POST').code,200);
+ const tokens=state.users.map(u=>h5('/member/accountLogin',{phone:u.phone,password:'135790'}).data.token);
  // Explicit synthetic balances exist only inside this isolated in-memory fixture.
  for(const u of state.users){u.amount='1000.00';u.e_card_number='1000.00';u.certification={status:'已通过',name:'测试',lastFour:'1234'};}
  at('09:31');
@@ -39,26 +40,30 @@ test('withdrawals freeze once, reject once, approve without paying, require uniq
 });
 test('commission snapshots two actual referral levels, settles only at receipt and never twice',()=>{
  const {h5,admin,tokens,users}=setup(),buyer=users[2],token=tokens[2];
- assert.equal(admin('/content/business',{value:{...defaults,directRate:10,indirectRate:5}},'PUT').code,200);
+ assert.equal(admin('/content/business',{revision:admin('/content').data.rows.find(row=>row.id==='business').revision,value:{...defaults,directRate:10,indirectRate:5}},'PUT').code,200);
  const product=admin('/products',{goods_name:'分佣验收茶',price:100,stock:5},'POST').data;
  const regions=h5('/region/getAllList').data,region=[regions[0].id,regions[0].city[0].id,regions[0].city[0].region[0].id].join(',');
  h5('/address/add',{name:'验收',phone:buyer.phone,detail:'隔离地址',region},token);
  const created=h5('/order/originalPricePurchase',{goods_id:product.goods_id,goods_num:1,pay_type:2,request_id:'commission-order'},token);assert.equal(created.code,1);
  const id=created.data.order_id;assert.equal(h5('/pay/balancePay',{order_id:id,pay_password:'246810'},token).code,1);
  assert.equal(users[1].amount,'1000.00');assert.equal(users[0].amount,'1000.00');
- admin('/content/business',{value:{...defaults,directRate:25}},'PUT');
+ admin('/content/business',{revision:admin('/content').data.rows.find(row=>row.id==='business').revision,value:{...defaults,directRate:25}},'PUT');
  assert.equal(admin('/orders/'+id,{status:'received',expressCompany:'手工验收',expressNo:'QA12345678'},'PUT').code,200);
  for(let i=0;i<2;i++)assert.equal(h5('/order/receipt',{order_id:id},token).code,1);
  assert.equal(users[1].amount,'1010.00');assert.equal(users[0].amount,'1005.00');assert.equal(users[1].profits.length,1);
- assert.equal(h5('/member/getMyIndirection',{},tokens[0]).data.total,2);
+ assert.equal(h5('/member/getMyIndirection',{},tokens[0]).data.total,1);
+ assert.equal(h5('/team/getTeamInfo',{},tokens[0]).data.userInfo.total_num,1);
+ assert.equal(h5('/team/memberList',{},tokens[0]).data.length,1);
+ assert.equal(h5('/team/driveDetail',{},tokens[0]).data.statistics.totalCount,1);
  assert.equal(h5('/team/memberInfo',{member_id:users[0].member_id},tokens[2]).code,0);
 });
 test('consignment conserves balance and stock, concurrent repeat purchase cannot transfer twice; pickup waits for shipment',()=>{
- const {h5,admin,tokens,users}=setup();const seller=users[0],buyer=users[1];
+ const fixture=setup();const {h5,admin,tokens,users}=fixture;const seller=users[0],buyer=users[1];
  const product=admin('/products',{goods_name:'寄卖验收茶',price:100,stock:4},'POST').data;
  const order=h5('/order/toAddOrder',{goods_id:product.goods_id},tokens[0]).data.order_id;assert.equal(seller.e_card_number,'998.00');
- assert.equal(h5('/warehouse/pay',{order_id:order,pay_password:'246810'},tokens[0]).code,1);
- assert.equal(seller.amount,'900.00');assert.equal(h5('/warehouse/pay',{order_id:order,pay_password:'246810'},tokens[0]).code,1);assert.equal(seller.amount,'900.00');
+ assert.equal(h5('/warehouse/pay',{order_id:order,pay_password:'246810'},tokens[0]).code,0);
+ confirmOffline(fixture);
+ assert.equal(seller.amount,'1000.00');assert.equal(h5('/warehouse/pay',{order_id:order,pay_password:'246810'},tokens[0]).code,0);assert.equal(seller.amount,'1000.00');
  assert.equal(h5('/order/toSplitOrder',{order_id:order,quantity:1},tokens[0]).code,0);
  at('15:00');
  assert.equal(h5('/warehouse/listing',{order_id:order,sale_price:120,pay_password:'wrong'},tokens[0]).code,0);
@@ -68,7 +73,9 @@ test('consignment conserves balance and stock, concurrent repeat purchase cannot
  const bought=h5('/market/buy',{order_id:order,request_id:'market-purchase',pay_password:'246810'},tokens[1]);assert.equal(bought.code,1);
  assert.equal(h5('/market/buy',{order_id:order,request_id:'market-purchase'},tokens[1]).code,1);
  assert.equal(h5('/market/buy',{order_id:order,request_id:'competing-buy',pay_password:'246810'},tokens[2]).code,0);
- assert.equal(seller.amount,'900.00');assert.equal(buyer.amount,'1000.00','member-to-member money is settled offline, not moved in the system');assert.equal(buyer.e_card_number,'997.60');assert.equal(seller.score,'1.20');assert.equal(buyer.warehouse.length,1);assert.equal(h5('/market/list').data.length,0);
+ assert.equal(seller.score,'0.00');
+ confirmOffline(fixture);
+ assert.equal(seller.amount,'1000.00');assert.equal(buyer.amount,'1000.00','member-to-member money is settled offline, not moved in the system');assert.equal(buyer.e_card_number,'997.60');assert.equal(seller.score,'1.00');assert.equal(buyer.warehouse.length,1);assert.equal(h5('/market/list').data.length,0);
  const item=buyer.warehouse[0];buyer.addresses.push({address_id:567,name:'验收',phone:buyer.phone,detail:'隔离地址'});
  assert.equal(h5('/warehouse/delivery',{order_id:item.order_id,address_id:888},tokens[1]).code,0);
  const pickup=h5('/warehouse/delivery',{order_id:item.order_id,address_id:567},tokens[1]);assert.equal(pickup.code,1);
@@ -100,7 +107,7 @@ test('manual identity is pending until explicit review; password changes revoke 
  assert.equal(admin('/members/'+users[0].member_id,{action:'verify',remark:'仅隔离验收线下核验记录'},'PUT').code,200);
  assert.equal(h5('/certification/getIsRealName',{},t).code,1);
  assert.equal(h5('/member/changePayPassword',{password:'wrong',pay_password:'123456'},t).code,0);
- assert.equal(h5('/member/changePayPassword',{password:'test-password',pay_password:'123456'},t).code,1);
- assert.equal(admin('/members/'+users[0].member_id,{action:'resetPassword',password:'new-password'},'PUT').code,200);
+ assert.equal(h5('/member/changePayPassword',{password:'135790',pay_password:'123456'},t).code,1);
+ assert.equal(admin('/members/'+users[0].member_id,{action:'resetPassword',password:'975310'},'PUT').code,200);
  assert.equal(h5('/member/getMemberDetails',{},t).code,-500);
 });

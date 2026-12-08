@@ -593,6 +593,7 @@ export default {
                   "v-uni-view",
                   { staticClass: "center_countdown" },
                   [
+                    n("v-uni-view", { staticStyle: {fontSize:"14px",color:"#666",textAlign:"center",marginBottom:"4px"} }, [t._v("距抢购开始")]),
                     n("v-uni-text", { staticClass: "center_countdown_text" }, [
                       t._v(t._s(t.countdownDisplay)),
                     ]),
@@ -643,6 +644,9 @@ export default {
                             n("v-uni-view", { staticClass: "goods_name" }, [
                               t._v(t._s(e.goods_name)),
                             ]),
+                            n("v-uni-view", { staticStyle: { color: "#777", fontSize: "12px", marginTop: "4px" } }, [
+                              t._v(e.order_id ? "会员寄售 · " + (e.is_own ? "本人" : t.getConsignmentMemberName(e)) + " · W" + e.order_id : "平台商品"),
+                            ]),
                             n(
                               "v-uni-view",
                               { staticClass: "goods_bottom" },
@@ -652,7 +656,9 @@ export default {
                                   { staticClass: "goods_price" },
                                   [t._v("￥" + t._s(e.goods_min_price))],
                                 ),
-                                2 == e.is_order
+                                e.is_own
+                                  ? n("v-uni-view", { staticClass:"goods_status waiting", attrs:{'aria-disabled':'true'} }, [t._v("本人寄售")])
+                                  : 2 == e.is_order
                                   ? n(
                                       "v-uni-view",
                                       { staticClass: "goods_status sold" },
@@ -1004,6 +1010,8 @@ export default {
           numberpwd: "",
           choosenum: 0,
           chushi: 1,
+          selectedGrab: null,
+          grabInFlight: false,
           goods_id: "",
           order_id: "",
           is_order: "",
@@ -1011,7 +1019,7 @@ export default {
           pagelist: "",
           canShowGoodsBeforeOpen: !0,
           preOpenRefreshTimer: null,
-          previewMinutes: 40,
+          previewMinutes: 30,
           remainSeconds: 0,
           countdownTimer: null,
           showCenterCountdown: !1,
@@ -1045,6 +1053,7 @@ export default {
           return a(e) + " : " + a(i) + " : " + a(n);
         },
         canBuyNow: function () {
+          if (this.timeinfo && this.timeinfo.is_grab_day === false) return !1;
           var t = this.getBuyCountdownLeft();
           if (t > 0) return !1;
           if (this.showCenterCountdown) return !1;
@@ -1054,6 +1063,7 @@ export default {
           return n > e && e >= i && i > 0;
         },
         isSessionEnded: function () {
+          if (this.timeinfo && this.timeinfo.is_grab_day === false) return !0;
           var t = this.getLiveNowSec(),
             e = Number(this.timeinfo && this.timeinfo.end_time) || 0;
           return !(e > t);
@@ -1086,7 +1096,10 @@ export default {
           (this.sessionBuyStart =
             Number(t.session_buy_start) || Number(t.session_start) || 0),
           (this.sessionStartTime = Number(t.session_start) || 0),
-          this.getPreviewMinutesFromLootList());
+          // Daily and reopened grab lists return the member's preview window
+          // in the same response as the goods, including on a direct visit.
+          (this.fid !== "grab" && !String(this.fid).startsWith("grab:") &&
+            this.getPreviewMinutesFromLootList()));
       },
       onNavigationBarButtonTap: function (t) {
         window.location.reload();
@@ -1095,7 +1108,7 @@ export default {
         this.restData();
       },
       onShow: function () {
-        ((this.chushi = 1),
+        ((this.chushi = this.grabInFlight ? 2 : 1),
           (this.payflag = !1),
           (this.paymmflag = !1),
           (this.zhifuflag = !1),
@@ -1231,87 +1244,43 @@ export default {
         },
         softSyncSoldStatus: function () {
           var t = this;
-          this.dataLoading ||
-            this.timeSyncRequesting ||
-            this.request("/loodgoods/getCategoryGoodsList", {
-              specialarea_type: this.sid,
-              specialarea_id: this.fid,
-              page: 1,
-            }).then(function (e) {
-              if (e && e.data && 1 == e.data.code) {
-                var i = e.data.data || {},
-                  n = i.time_info || {};
-                if (n.new_time) {
-                  ((t.timeinfo = Object.assign({}, t.timeinfo || {}, n)),
-                    t.syncServerTime(n.new_time));
-                  var a =
-                    Number(n.start_buy_time) || Number(t.buyStartTime) || 0;
-                  a > 0 && ((t.buyStartTime = a), (t.countdownTargetSec = a));
-                }
-                var o = t.extractGoodsListAndMeta(i),
-                  r = o.items;
-                if (r && r.length) {
-                  var s = {};
-                  r.forEach(function (t) {
-                    var e =
-                      (t.order_id ? "o" + t.order_id : "") +
-                      "_g" +
-                      (t.goods_id || "");
-                    ((s[e] = t.is_order),
-                      null != t.goods_id && (s["g" + t.goods_id] = t.is_order));
-                  });
-                  var d = function (e) {
-                      for (var i = !1, n = 0; n < e.length; n++) {
-                        var a = e[n];
-                        if (a) {
-                          var o =
-                              (a.order_id ? "o" + a.order_id : "") +
-                              "_g" +
-                              (a.goods_id || ""),
-                            r = s[o];
-                          (void 0 === r &&
-                            null != a.goods_id &&
-                            (r = s["g" + a.goods_id]),
-                            void 0 !== r &&
-                              2 !== Number(a.is_order) &&
-                              Number(a.is_order) !== Number(r) &&
-                              (t.$set(e[n], "is_order", r), (i = !0)));
-                        }
-                      }
-                      return i;
-                    },
-                    c = d(t.allListData),
-                    l = d(t.listData);
-                  (c || l) && t.applySortAndPagination();
-                }
-              }
+          if (this.dataLoading || this.timeSyncRequesting || this.stockSyncRequesting) return;
+          this.stockSyncRequesting = true;
+          return this.fetchAllGoodsPages(1, [], null).then(function (result) {
+            if (!result.complete) return;
+            var n = result.firstData && result.firstData.time_info || {};
+            if (n.new_time) {
+              t.timeinfo = Object.assign({}, t.timeinfo || {}, n);
+              t.syncServerTime(n.new_time);
+              var start = Number(n.start_buy_time) || Number(t.buyStartTime) || 0;
+              if (start > 0) { t.buyStartTime = start; t.countdownTargetSec = start; }
+            }
+            var key = function (item) { return item.order_id ? "o" + item.order_id : "g" + item.goods_id; };
+            var available = new Map(result.items.map(function (item) { return [key(item), item]; }));
+            var known = new Set();
+            var rows = t.allListData.map(function (item) {
+              known.add(key(item));
+              return Object.assign({}, item, available.get(key(item)) || {is_order: 2});
             });
+            result.items.forEach(function (item) { if (!known.has(key(item))) rows.push(item); });
+            t.allListData = rows;
+            t.applySortAndPagination();
+          }).catch(function () {
+            // Keep the last confirmed stock display if a refresh fails.
+          }).finally(function () { t.stockSyncRequesting = false; });
         },
-        markItemSold: function (t, e, i) {
-          var n = this,
-            a = null != e ? e : this.listData[t] && this.listData[t].goods_id,
-            o = null != i ? i : this.listData[t] && this.listData[t].order_id,
-            r = function (t) {
-              return (
-                !!t &&
-                ((null != o && "" !== o && String(t.order_id) === String(o)) ||
-                  (null != a && "" !== a && String(t.goods_id) === String(a)))
-              );
-            },
-            s = !1;
-          (this.allListData.forEach(function (t, e) {
-            r(t) && (n.$set(n.allListData[e], "is_order", 2), (s = !0));
-          }),
-            this.listData.forEach(function (t, e) {
-              r(t) && (n.$set(n.listData[e], "is_order", 2), (s = !0));
-            }),
-            !s &&
-              Number.isFinite(Number(t)) &&
-              Number(t) >= 0 &&
-              (this.listData[t] && this.$set(this.listData[t], "is_order", 2),
-              this.allListData[t] &&
-                this.$set(this.allListData[t], "is_order", 2)),
-            this.applySortAndPagination());
+        updateItemAvailability: function (index, goodsId, orderId, stockRemaining) {
+          var t = this;
+          var matches = function (item) {
+            return item && (orderId ? String(item.order_id) === String(orderId) : !item.order_id && String(item.goods_id) === String(goodsId));
+          };
+          // An older response without stock metadata must be refreshed before
+          // treating the product as exhausted.
+          var status = stockRemaining === undefined ? undefined : Number(stockRemaining) > 0 ? 0 : 2;
+          if (status !== undefined) [this.allListData, this.listData].forEach(function (rows) {
+            rows.forEach(function (item) { if (matches(item)) t.$set(item, "is_order", status); });
+          });
+          this.applySortAndPagination();
         },
         testBack: function () {
           uni.switchTab({ url: "/pages/loot/loot" });
@@ -1385,82 +1354,85 @@ export default {
               uni.navigateTo({ url: n }));
           }
         },
+        pendingGrab: function () {
+          var pending = uni.getStorageSync("tea_pending_grab");
+          return pending && pending.token === uni.getStorageSync("TOKEN") && pending.payload && pending.payload.request_id ? pending : null;
+        },
         open_goDetail: function (t, e, i, n) {
+          if (this.grabInFlight) return;
           var item = this.listData[n];
+          if (item && item.is_own) { this.$tip("这是您本人寄售的商品"); return; }
           if (item && item.auction) {
             uni.navigateTo({ url: "/pages/loot/lootdet?id=" + item.goods_id });
             return;
           }
-          this.showCenterCountdown && Number(this.remainSeconds) > 0
-            ? this.$tip("未到开抢时间")
-            : this.canBuyNow
-              ? ((this.payflag1 = !0),
-                (this.goods_id = t),
-                (this.order_id = e),
-                (this.is_order = i),
-                (this.index = n))
-              : this.$tip("未到开抢时间");
+          var self = this, pending = this.pendingGrab();
+          if (pending) {
+            uni.showModal({
+              title: "上笔抢购结果待确认",
+              content: "请先重试上笔抢购，再选择其他商品。重试使用同一请求编号，不会重复下单或扣燃料费。",
+              confirmText: "重试上笔",
+              success: function (res) { if (res.confirm) self.submitGrab(pending); },
+            });
+            return;
+          }
+          if (!item || !this.canBuyNow || this.showCenterCountdown && Number(this.remainSeconds) > 0) {
+            this.$tip("未到开抢时间"); return;
+          }
+          // Capture the selected product before any refresh or sorting changes
+          // list indexes. The server remains authoritative for price and stock.
+          this.selectedGrab = { session_id: this.fid, order_id: item.order_id,
+            goods_id: item.goods_id, total_num: 1, total_price: item.goods_min_price };
+          this.payflag1 = true;
         },
         goDetail: function () {
-          var t = this;
-          1 == this.chushi &&
-            ((this.chushi = 2),
-            (this.choosenum = this.index),
-            0 == this.is_order &&
-              this.request("/goods/getPurchaseNum", {
-                order_id: this.order_id,
-                goods_id: this.goods_id,
-                specialarea_id: this.fid,
-              })
-                .then(function (e) {
-                  1 == e.data.code
-                    ? (uni.showLoading({ title: "抢购中" }),
-                      t
-                        .request("/order/toAddOrder", {
-                          order_id: t.listData[t.choosenum].order_id,
-                          total_num: 1,
-                          total_price: t.listData[t.choosenum].goods_min_price,
-                          goods_id: t.listData[t.choosenum].goods_id,
-                        })
-                        .then(function (e) {
-                          if ((uni.hideLoading(), 1 == e.data.code)) {
-                            ((t.zhifuflag = !1),
-                              (t.payflag1 = !1),
-                              (t.chushi = 1));
-                            var i = t.listData[t.choosenum] || {};
-                            (t.markItemSold(
-                              t.choosenum,
-                              i.goods_id,
-                              i.order_id,
-                            ),
-                              uni.showToast({
-                                title: "抢购成功",
-                                icon: "success",
-                                duration: 800,
-                              }),
-                              t.scheduleSoftSyncSold(500));
-                          } else
-                            ((t.chushi = 1),
-                              (t.payflag1 = !1),
-                              t.$tip(e.data.msg));
-                        })
-                        .catch(function () {
-                          (uni.hideLoading(),
-                            (t.chushi = 1),
-                            (t.payflag1 = !1));
-                        }))
-                    : 0 == e.data.code
-                      ? ((t.chushi = 1),
-                        t.$tip(e.data.data),
-                        (t.payflag1 = !1),
-                        setTimeout(function () {
-                          uni.navigateTo({ url: "/pages/order/skmlist" });
-                        }, 500))
-                      : ((t.chushi = 1), (t.payflag1 = !1), t.$tip(e.data.msg));
-                })
-                .catch(function () {
-                  ((t.chushi = 1), (t.payflag1 = !1), uni.hideLoading());
-                }));
+          if (this.grabInFlight || !this.selectedGrab) return;
+          var pending = this.pendingGrab();
+          if (!pending) {
+            pending = { token: uni.getStorageSync("TOKEN"), payload: Object.assign({}, this.selectedGrab, {
+              request_id: "grab-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 14)
+            }) };
+          }
+          this.submitGrab(pending);
+        },
+        submitGrab: function (pending) {
+          if (this.grabInFlight) return;
+          var self = this, payload = pending.payload;
+          try { uni.setStorageSync("tea_pending_grab", pending); }
+          catch (error) { this.$tip("无法保存下单请求，请检查浏览器存储后重试"); return; }
+          this.grabInFlight = true;
+          this.chushi = 2;
+          this.payflag1 = false;
+          uni.showLoading({ title: "抢购中", mask: true });
+          // Stock, eligibility, fuel and the order are validated atomically by
+          // this one request. A separate stock preflight only adds contention.
+          this.request("/order/toAddOrder", payload).then(function (response) {
+            if (response.data.code !== 1 && response.data.code !== 0 && response.data.code !== -500) {
+              throw new Error("抢购结果暂未确认");
+            }
+            var saved = self.pendingGrab();
+            if (saved && saved.payload.request_id === payload.request_id) uni.removeStorageSync("tea_pending_grab");
+            uni.hideLoading();
+            if (response.data.code === 1) {
+              self.zhifuflag = false;
+              var index = self.listData.findIndex(function (item) {
+                return String(item.goods_id) === String(payload.goods_id) && String(item.order_id || 0) === String(payload.order_id || 0);
+              });
+              var remaining = response.data.data && response.data.data.stockRemaining;
+              if (index >= 0 && remaining !== undefined) self.updateItemAvailability(index, payload.goods_id, payload.order_id, remaining);
+              uni.showToast({ title: "抢购成功", icon: "success", duration: 1000 });
+              self.scheduleSoftSyncSold(500);
+            } else self.$tip(response.data.msg || "抢购未完成，请刷新后重试");
+          }).catch(function () {
+            uni.hideLoading();
+            uni.showModal({ title: "抢购结果待确认", showCancel: false,
+              content: "网络超时或服务繁忙。请到仓库查看，或再次点击抢购重试上笔请求；系统会核对同一请求，避免重复下单。" });
+          }).finally(function () {
+            uni.hideLoading();
+            self.grabInFlight = false;
+            self.chushi = 1;
+            self.payflag1 = false;
+          });
         },
         gopay: function () {
           var t = this;
@@ -1492,6 +1464,7 @@ export default {
                 var i = Math.floor(1e3 * Math.random()) + 1e3;
                 setTimeout(function () {
                   t.request("/order/toAddOrder", {
+                    session_id: t.fid,
                     order_id: t.listData[t.choosenum].order_id,
                     total_num: 1,
                     total_price: t.listData[t.choosenum].goods_min_price,
@@ -1570,8 +1543,9 @@ export default {
             specialarea_type: this.sid,
             specialarea_id: this.fid,
             page: t,
+            limit: 100,
           }).then(function (a) {
-            if (1 != a.data.code) return { items: e, firstData: i };
+            if (1 != a.data.code) return { items: e, firstData: i, complete: false };
             var o = a.data.data || {},
               r = i || o,
               s = n.extractGoodsListAndMeta(o),
@@ -1583,7 +1557,7 @@ export default {
               f = 0 === d.length || d.length < l,
               h = c > 0 && t >= c;
             return f || h
-              ? { items: u, firstData: r }
+              ? { items: u, firstData: r, complete: true }
               : n.fetchAllGoodsPages(t + 1, u, r);
           });
         },
@@ -1620,6 +1594,7 @@ export default {
               specialarea_type: this.sid,
               specialarea_id: this.fid,
               page: 1,
+              time_only: 1,
             })
               .then(function (e) {
                 if (e && e.data && 1 == e.data.code) {
@@ -1755,7 +1730,8 @@ export default {
               void this.clearPreOpenRefreshTimer()
             );
           var n = i - e,
-            a = 60 * this.normalizePreviewMinutes(this.previewMinutes, 40);
+            a = 60 * this.normalizePreviewMinutes(this.previewMinutes, 30);
+          if (Number(this.timeinfo.preview_start_time) > 0) n = Number(this.timeinfo.preview_start_time) - e + a;
           if (
             ((this.canShowGoodsBeforeOpen = n <= a),
             this.clearPreOpenRefreshTimer(),

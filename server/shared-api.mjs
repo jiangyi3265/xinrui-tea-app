@@ -1,19 +1,30 @@
 import { demoApi } from './demo-api.mjs';
+import { accountApi } from './demo/account.mjs';
 import { adminBusinessApi } from './admin-api.mjs';
 import { ok, fail, money, now, entry, seedUser, fixtures, clone, makeWarehouse, isPublished } from './demo/data.mjs';
 import { passwordMatches, passwordHash } from './store.mjs';
 import crypto from 'node:crypto';
 import { auctionView, ensureAuctions } from './demo/auction.mjs';
 import { sharedPublic, categories } from './shared-public.mjs';
-import { workflowsH5, workflowsAdmin, defaults, commissionSnapshot, settleCommission, rules } from './workflows.mjs';
+import { workflowsH5, workflowsAdmin, defaults, commissionSnapshot, settleCommission, rules, businessRevision } from './workflows.mjs';
 import { grabSession, cancelGrab } from './grab.mjs';
-import { registerMember, disabledLoginMessage } from './members.mjs';
+import { grabReopenAdmin } from './grab-reopen.mjs';
+import { registerMember, loginMember, memberRemarkValid, loginPasswordValid, revokeMemberSessions } from './members.mjs';
+import { advanceMinutesOf, grabLimitOf, clock } from './schedule.mjs';
+import { teamDashboard, teamDistribution } from './team-read-model.mjs';
+import { offlineH5, offlineAdmin, offlineAdminRows, cancelOfflineTrade } from './offline-settlement.mjs';
+import { platformPaymentAdmin } from './platform-payments.mjs';
+import { consignmentAdmin, splitExistingConsignments } from './consignments.mjs';
+import { adjustmentsAdmin } from './admin-adjustments.mjs';
+import { policyRead, policyAdmin } from './policies.mjs';
+import { upgradeUnpaidSessions, automaticConsignment, generateClosedSettlements } from './settlement-maintenance.mjs';
+import { tradeResetAdmin } from './trade-reset.mjs';
 
 // External providers are deliberately NOT simulated in shared mode.
 const publicRoutes = new Set([
   '/member/accountLogin', '/index/getStoreInfo', '/index/getPaySeeting',
   '/index/getBannerList', '/index/getNavLists', '/index/getOpenNavigation',
-  '/index/getShareInfo', '/index/getShareUrl', '/index/getVision',
+  '/index/getLoginPageInfo', '/index/getShareInfo', '/index/getShareUrl', '/index/getVision',
   '/goods/getCategory', '/category/getCategoryGoodsList', '/goods/searchShop',
   '/shopgoods/getDetails', '/score/getDetails', '/score/getScoreShopList',
   '/goods/getLootList', '/goods/getLootDetails', '/goods/getIsAuction',
@@ -58,6 +69,12 @@ const contents = {
   circle: '/circle/getList',
   categories: '/goods/getCategory',
 };
+const homepageContent = new Map(['store', 'navigation', 'banners', 'share'].map(key => [contents[key], key]));
+// These projections read only catalog, warehouse, settings and session fields.
+// Their readers handle missing values in pre-migration member records.
+const catalogReads = new Set(['/goods/getLootList', '/loodgoods/getCategoryGoodsList',
+  '/category/getCategoryGoodsList', '/goods/getPurchaseNum', '/goods/getCategory',
+  '/index/close_consignment', '/index/getSubscribeSetting', '/certification/status', '/certification/getIsRealName']);
 const ownedImage = (image) => typeof image === 'string' && /^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/.test(image) && image.length <= 1500000;
 function claimVoucher(store, image, owner) {
   const hash = crypto.createHash('sha256').update(Buffer.from(image.split(',')[1], 'base64')).digest('hex');
@@ -78,12 +95,22 @@ function safeContent(value) {
   if (value && typeof value === 'object') return Object.entries(value).every(([key,v]) => !['__proto__','constructor','prototype'].includes(key) && safeContent(v));
   return true;
 }
-function initialize(store) {
+function initializeContent(store) {
   const s = store.state;
-  for (const user of s.users) seedUser(store, user);
   s.content ||= {};
   s.content.business ||= clone(defaults);
   s.content.store ||= { ...clone(fixtures['/index/getStoreInfo'].data), pay: {}, register_verify: '1' };
+}
+function initialize(store) {
+  initializeContent(store);
+  for (const user of store.state.users) seedUser(store, user);
+}
+function readContent(store, key) {
+  const value = store.state.content[key];
+  if (key === 'store') return ok({ ...clone(value), register_verify: '0' });
+  if (value !== undefined) return ok(clone(value));
+  if (['banners','navigation','circle'].includes(key)) return ok([]);
+  return fail('请先在后台配置此内容');
 }
 function validatePaymentPassword(store, user, p, token) {
   return passwordMatches(p.pay_password || p.pwd || p.password, user.payPasswordHash) || store.state.sessions[token]?.payVerifiedUntil > Date.now();
@@ -115,30 +142,86 @@ function savePayment(store, user, p, token) {
 }
 function consumePayVerification(store, token) { if (store.state.sessions[token]) delete store.state.sessions[token].payVerifiedUntil; }
 export function sharedH5(store, route, p, token, method) {
-  initialize(store);
+  if (route.startsWith('/settlement/')) {
+    const offline = offlineH5(store, route, p, token, method, rules(store.state));
+    if (offline) return offline;
+  }
   if (!['GET','POST'].includes(method) || (postOnly.has(route) && method!=='POST')) return fail('此接口不支持该请求方法，操作未执行');
+  if (route === '/index/getLoginPageInfo') {
+    initializeContent(store);
+    const { share, store: storeInfo } = store.state.content;
+    return ok({ name: share?.name ?? '', toExamine: storeInfo.toExamine ?? '' });
+  }
+  // Bundle only the reads the corresponding H5 page always performs. The
+  // gateway runs each bundle against one committed snapshot. Only the public,
+  // unfiltered home page may share a reply across members.
+  if (route === '/index/getHomeBootstrap') {
+    initializeContent(store);
+    return ok({
+      store: readContent(store, 'store').data,
+      banner: readContent(store, 'banners').data,
+      categories: sharedPublic(store, '/goods/getCategory', {}).data,
+      goods: sharedPublic(store, '/category/getCategoryGoodsList', {homepage:1, marketplace:1}).data,
+    });
+  }
+  if (route === '/goods/getHallBootstrap') {
+    const sessions = sharedH5(store, '/goods/getLootList', {}, token, method);
+    if (sessions.code !== 1) return sessions;
+    const subscribe = sharedH5(store, '/index/getSubscribeSetting', {}, token, method);
+    if (subscribe.code !== 1) return subscribe;
+    const notice = sharedH5(store, '/member/getNotice', {}, token, method);
+    return ok({sessions:sessions.data, subscribe:subscribe.data, notice});
+  }
+  if (route === '/goods/checkGrabEntry') {
+    const business = sharedH5(store, '/index/close_consignment', {session_id:p.session_id}, token, method);
+    const identity = sharedH5(store, '/certification/getIsRealName', {}, token, method);
+    return ok({business, identity});
+  }
+  if (route === '/member/accountLogin') return loginMember(store, p);
+  if (route === '/notice/getNotice') return sharedPublic(store, route, p);
+  if (route === '/notice/getNoticeInfo') return policyRead(store, route, p) || sharedPublic(store, route, p);
+  if (route === '/member/getNotice') {
+    const member = store.user(token);
+    if (!member) return { code: -500, msg: '请先登录', data: {} };
+    const agreement = store.state.content?.agreement;
+    return agreement ? ok({ is_sign:member.sign_image ? 1 : 0, content:agreement.consignment_rule || '' }) : fail('请先由后台配置寄卖协议');
+  }
+  if (['/team/dashboard','/team/distribution'].includes(route)) {
+    const member = store.user(token);
+    if (!member) return { code: -500, msg: '请先登录', data: {} };
+    return ok(route === '/team/dashboard' ? teamDashboard(store.state, member) : teamDistribution(store.state, member));
+  }
+  if (homepageContent.has(route)) {
+    initializeContent(store);
+    return readContent(store, homepageContent.get(route));
+  }
+  if (route === '/member/getMemberDetails') {
+    const member = store.user(token);
+    if (!member) return { code: -500, msg: '请先登录', data: {} };
+    member.payment ||= {};
+    const profile = accountApi(store, member, route, p, method);
+    profile.data.advanceMinutes = advanceMinutesOf(member);
+    profile.data.grabLimit = grabLimitOf(member, rules(store.state));
+    return profile;
+  }
+  if (catalogReads.has(route)) initializeContent(store);
+  else initialize(store);
   if (route === '/v1/sms') return fail('短信服务未接入，注册和找回无需短信验证码');
   if (route === '/member/registerAnAccount') return method === 'POST' ? registerMember(store, p, rules(store.state)) : fail('请使用 POST 提交注册');
-  if (route === '/member/accountLogin') { const paused = disabledLoginMessage(store, p); if (paused) return fail(paused); }
   if (route==='/member/logout') { delete store.state.sessions[token]; return ok({},'已退出登录'); }
   const user = store.user(token);
   const workflow=workflowsH5(store,route,p,token,method);
   if (workflow) return workflow;
-  const publicResult=sharedPublic(store,route,p,user);
+  const publicResult=sharedPublic(store,route,p,user,rules);
   if (publicResult) return publicResult;
   const contentKey = Object.keys(contents).find(k => contents[k] === route);
-  if (contentKey) {
-    if (contentKey === 'store' && store.state.content.store) return ok({ ...clone(store.state.content.store), register_verify: '0' });
-    if (store.state.content[contentKey] !== undefined) return ok(clone(store.state.content[contentKey]));
-    if (['banners','navigation','circle'].includes(contentKey)) return ok([]);
-    return fail('请先在后台配置此内容');
-  }
+  if (contentKey) return readContent(store, contentKey);
   if (route === '/index/getPaySeeting') return ok({ wx_open: '0', zfb_open: '0', bank_open: Object.keys(store.state.content.store.pay || {}).length ? '1' : '0' });
   if (route === '/wx/payGateway') return ok({ alipay_open: 20, wx_open: 20, balance_open: 10, points_open: 10 });
   if (route === '/getPayGatWay') return ok({ is_open: 0 });
   if (route === '/goods/getLootList') {
     const auctions=ensureAuctions(store).filter(a => ['scheduled','running'].includes(a.status) && store.state.catalog.some(x=>isPublished(x) && String(x.goods_id)===String(a.goodsId)));
-    return ok({list:[grabSession(store,user,rules(store.state)),...auctions.map(a => ({
+    return ok({list:[grabSession(store,user,rules(store.state,undefined,clock.now(),user)),...auctions.map(a => ({
       status: a.status === 'running' ? 10 : 20, name:'auction-'+a.auctionId, srot:a.auctionId,
       auction_id:a.auctionId, auction:auctionView(store,a,user?.member_id,false),
       time_list:{specialarea_id:a.auctionId,title:{ordinary_title_main:a.title,ordinary_title:'真实竞价场次',introduction_title:''},images:{ordinary_images:a.image,introduction_images:''},is_subscribe:user?.subscriptions?.includes(String(a.auctionId)) ? 1 : 0,is_introduction_order:0,is_ordinary_order:0,time:{new_time:Math.floor(Date.now()/1000),start_time:Date.parse(a.startTime)/1000,start_buy_time:Date.parse(a.startTime)/1000,end_time:Date.parse(a.endTime)/1000,start_end_time:a.startTime.slice(11,16),start_end_time1:a.endTime.slice(11,16)}}
@@ -152,7 +235,6 @@ export function sharedH5(store, route, p, token, method) {
   if (!publicRoutes.has(route) && !user) return { code: -500, msg: '请先登录', data: {} };
   if (!publicRoutes.has(route) && !memberRoutes.has(route)) return fail('此业务尚未接入真实服务，未执行操作');
   if (route==='/order/subscribe') return fail('预约收费及通知规则尚未配置，预约未提交');
-  if (route === '/member/accountLogin' && String(p.password || '').length > 128) return fail('账号或密码不正确');
   if (route === '/_upload') {
     if (!ownedImage(p.image)) return fail('图片格式或大小不符合要求');
     const hash=crypto.createHash('sha256').update(Buffer.from(p.image.split(',')[1],'base64')).digest('hex');
@@ -185,7 +267,6 @@ export function sharedH5(store, route, p, token, method) {
       ? ok(1) : fail('付款尚未审核通过');
   }
   if (route === '/member/setPay') return savePayment(store, user, p, token);
-  if (route === '/member/getNotice') return store.state.content.agreement ? ok({is_sign:user.sign_image ? 1 : 0,content:store.state.content.agreement.consignment_rule || ''}) : fail('请先由后台配置寄卖协议');
   if (route === '/order/express') {
     const order = user.orders.find(o => String(o.order_id) === String(p.order_id));
     if (!order) return fail('订单不存在');
@@ -212,9 +293,9 @@ export function sharedH5(store, route, p, token, method) {
   if (route==='/member/editPwd' && method==='POST') {
     const old=p.old_password || p.oldpassword;
     if (typeof old!=='string' || old.length>128 || !passwordMatches(old,user.passwordHash)) return fail('原登录密码不正确');
-    if (typeof p.password!=='string' || p.password.length<8 || p.password.length>128 || p.real_pwd!==p.password) return fail('请输入8至128位新密码，两次输入须一致');
+    if (!loginPasswordValid(p.password) || p.real_pwd!==p.password) return fail('请输入6位数字新登录密码，两次输入须一致');
     user.passwordHash=passwordHash(p.password); delete user.passwordResetUntil;
-    for (const [key,session] of Object.entries(store.state.sessions)) if (session.memberId===user.member_id) delete store.state.sessions[key];
+    revokeMemberSessions(store,user.member_id);
     return ok({},'密码已修改，请重新登录');
   }
   if (['/address/add','/address/edit'].includes(route)) {
@@ -222,6 +303,15 @@ export function sharedH5(store, route, p, token, method) {
     p={...p,name:p.name.trim(),detail:p.detail.trim()};
   }
   if (route === '/member/editMember' && (p.pay_password || p.phone || p.mobile)) return fail('交易密码及手机号修改需核验身份，尚未开放');
+  if (route === '/member/editMember') {
+    const image = p.avatarUrl ?? p.headimg;
+    if (image !== undefined && image !== user.headimg && !verifiedImage(user, image)) return fail('头像未保存，请重新上传有效图片后再试');
+    if (p.nickName !== undefined && (typeof p.nickName !== 'string' || !p.nickName.trim() || p.nickName.length > 40 || /[<>]/.test(p.nickName))) return fail('昵称须为1至40字的纯文本');
+    if (image === undefined && p.nickName === undefined) return fail('没有收到需要修改的头像或昵称');
+    if (image !== undefined) user.headimg = image;
+    if (p.nickName !== undefined) user.nickName = p.nickName.trim();
+    return ok({ headimg: user.headimg, nickName: user.nickName }, '个人资料已保存');
+  }
   if (route === '/member/toTransfer') {
     if (!/^[a-zA-Z0-9_-]{8,80}$/.test(String(p.request_id || ''))) return fail('缺少有效转赠请求编号，请更新页面后重试');
     if (!/^(?:0|[1-9]\d*)(?:\.\d{1,2})?$/.test(String(p.price)) || Number(p.price) <= 0 || Number(p.price) > 1000000) return fail('转赠数量必须为正数且最多两位小数');
@@ -275,6 +365,7 @@ export function sharedH5(store, route, p, token, method) {
   if (route === '/order/cancel_grab' || route === '/order/cancel') {
     const goods = user.warehouse.find(x => String(x.order_id) === String(p.order_id));
     if (goods) {
+      if (goods.offlineTradeId) return cancelOfflineTrade(store,user,goods);
       if (goods.auctionId || goods.pay_status !== '待支付') return fail('该仓库订单不可取消');
       const product = store.state.catalog.find(x => x.goods_id === goods.goods_id);
       if (goods.stock_reserved && !goods.stock_released && product) product.spec[0].stock_num += goods.stock_reserved;
@@ -311,6 +402,7 @@ export function sharedH5(store, route, p, token, method) {
   }
   if (route === '/order/payment_voucher') {
     const item = user.settlements.find(x => String(x.id) === String(p.id) && x.direction === 'out');
+    if (item?.offlineTradeId) return fail('新版抢购订单请在场次结算中向指定收款人转账并上传凭证');
     if (!item || !verifiedImage(user, p.payment_voucher)) return fail('结算单不存在或凭证未通过本账号上传校验');
     if (item.pay_status === 2) return ok({}, '结算已完成');
     const goods = user.warehouse.find(x => x.order_id === item.order_id);
@@ -344,7 +436,6 @@ export function sharedH5(store, route, p, token, method) {
   }
   const result = demoApi(store, route, p, token, method);
   if (result.code === 1 && ['/order/receipt','/member/order/receipt'].includes(route)) result.msg = '收货已确认';
-  if (route === '/member/accountLogin' && result.code !== 1) result.msg = '账号或密码错误，或账号已停用';
   if (result.code === 1 && (checkout || route === '/order/toPayGoods')) {
     delete result.data.payment;
     delete result.data.jump_url;
@@ -393,24 +484,42 @@ const adminOK = (data, msg = '操作成功') => ({ code: 200, msg, data });
 const adminFail = msg => ({ code: 400, msg, data: {} });
 export function sharedAdmin(store, route, p, actor, method) {
   initialize(store);
+  const reopen = grabReopenAdmin(store,route,p,actor,method);
+  if(reopen)return reopen;
+  const adjustment = adjustmentsAdmin(store,route,p,actor,method);
+  if(adjustment)return adjustment;
+  if(route==='/tea/_settlement-maintenance') { if(Number(actor?.userId)!==0||method!=='PUT')return {code:403,msg:'仅系统任务可执行'};return adminOK({migrated:upgradeUnpaidSessions(store),generated:generateClosedSettlements(store),...automaticConsignment(store,rules(store.state)),split:splitExistingConsignments(store)}); }
+  if (method === 'GET' && ((route === '/tea/ledger' && p.view === 'statement') || route.startsWith('/tea/settlements'))) generateClosedSettlements(store);
+  const policy = policyAdmin(store, route, p, actor, method);
+  if (policy) return policy;
+  const reset = tradeResetAdmin(store, route, p, actor, method);
+  if (reset) return reset;
+  const consignment = consignmentAdmin(store, route, p, actor, method);
+  if (consignment) return consignment;
+  const platformPayment = platformPaymentAdmin(store, route, p, actor, method);
+  if (platformPayment) return platformPayment;
+  const offline = offlineAdmin(store,route,p,actor,method,rules(store.state));
+  if (offline) return offline;
   const workflow=workflowsAdmin(store,route,p,actor,method);
   if (workflow) return workflow;
   const parts = route.split('/');
   const resource = parts[2], id = parts[3];
   if (resource==='products' && id==='categories' && method==='GET') return adminOK({categoryList:categories(store.state)});
   if (resource === 'members' && method === 'POST') {
-    if (!/^1\d{10}$/.test(p.phone || '') || !String(p.nickName || '').trim() || String(p.password || '').length < 8 || !/^\d{6}$/.test(p.payPassword || '')) return adminFail('请输入手机号、昵称、至少八位登录密码及六位交易密码');
+    if (p.memberRemark !== undefined && !memberRemarkValid(p.memberRemark)) return adminFail('备注最多100字，请使用不含换行或HTML的纯文本');
+    if (!/^1\d{10}$/.test(p.phone || '') || !String(p.nickName || '').trim() || !loginPasswordValid(p.password) || !/^\d{6}$/.test(p.payPassword || '')) return adminFail('请输入手机号、昵称、6位数字登录密码及6位数字交易密码');
     if (store.state.users.some(user => user.phone === p.phone)) return adminFail('手机号已存在');
     const parent=p.invitationCode ? store.state.users.find(u=>u.invitation_code===p.invitationCode && u.status!=='1') : null;
     if (p.invitationCode && !parent) return adminFail('邀请人不存在或已停用');
-    const member = { member_id: store.id(), phone: p.phone, nickName: String(p.nickName).slice(0,40), passwordHash: passwordHash(p.password), payPasswordHash: passwordHash(p.payPassword), amount: '0.00', score: '0.00', e_card_number: '0.00', status: '0', headimg: '/h5/static/img/photo.e65d4f32.png', create_time: now() };
+    const member = { member_id: store.id(), phone: p.phone, nickName: String(p.nickName).slice(0,40), passwordHash: passwordHash(p.password), payPasswordHash: passwordHash(p.payPassword), amount: '0.00', score: '0.00', e_card_number: '0.00', status: '0', advanceMinutes: 0, headimg: '/h5/static/img/photo.e65d4f32.png', create_time: now() };
     member.invitation_code = 'M' + member.member_id;
+    member.memberRemark = (p.memberRemark || '').trim();
     member.parentId = parent?.member_id || 0;
     seedUser(store, member); store.state.users.push(member);
     return adminOK({ memberId: member.member_id }, '会员已建立，资产初始为零');
   }
   if (resource === 'content') {
-    if (method === 'GET') return adminOK({ rows: Object.keys(contents).map(key => ({ id: key, route: contents[key], value: store.state.content[key] ?? null })), total: Object.keys(contents).length });
+    if (method === 'GET') return adminOK({ rows: Object.keys(contents).map(key => ({ id: key, route: contents[key], value: store.state.content[key] ?? null, ...(key==='business'?{revision:businessRevision(store.state)}:{}) })), total: Object.keys(contents).length });
     if (method === 'PUT' && Object.hasOwn(contents, id) && p.value !== undefined) {
       if (!safeContent(p.value)) return adminFail('内容过长或包含不允许的 HTML/脚本，请使用纯文本和 HTTPS 图片地址');
       if (id==='categories') {
@@ -429,14 +538,29 @@ export function sharedAdmin(store, route, p, actor, method) {
     const [field, key] = collections[resource];
     const items = store.state.users.flatMap(user => user[field].map(record => ({ user, record })));
     if (method === 'GET') {
-      const rows = items.map(({ user, record }) => ({ ...record, ...(resource === 'warehouse' ? { status_text: record.pay_status } : {}), recordId: record[key], memberId: user.member_id, memberName: user.nickName, phone: user.phone }))
-        .filter(row => !p.keyword || JSON.stringify([row.order_no,row.memberName,row.phone,row.goods_name]).includes(String(p.keyword)))
-        .filter(row => !p.status || String(row.status ?? row.pay_status) === String(p.status));
-      return adminOK(paginateAdmin(rows, p));
+      const rows = [...items.filter(({record}) => resource !== 'settlements' || !record.offlineTradeId).map(({ user, record }) => ({ ...record, ...(resource === 'warehouse' ? { status_text: record.pay_status } : {}), recordId: record[key], memberId: user.member_id, memberName: user.nickName, phone: user.phone, ...(resource === 'ledger' ? {memberRemark: user.memberRemark || ''} : {}) })), ...(resource === 'settlements' ? offlineAdminRows(store, String(p.summary)==='1') : [])]
+        .filter(row => !p.keyword || JSON.stringify([row.order_no,row.memberName,row.phone,row.goods_name,row.title,row.remark,row.memberRemark,row.payerName,row.payeeName]).includes(String(p.keyword)))
+        .filter(row => !p.memberId || [row.memberId,row.payerId,row.payeeId].some(id => String(id) === String(p.memberId)))
+        .filter(row => !p.status || String(row.status ?? ({0:'pending',1:'review',2:'paid','-1':'rejected'}[row.pay_status] ?? row.pay_status)) === String(p.status) || String(row.status ?? row.pay_status) === String(p.status))
+        .filter(row => resource!=='settlements' || !p.project || (p.project==='payout'?row.platformPayout:p.project==='collection'?row.offline&&row.payeeId===0:p.project==='team'?row.settlementMode==='teamNet':p.project==='legacy'?!row.offline:true))
+        .filter(row => resource!=='settlements' || !p.businessDate || (row.businessDate || String(row.create_time||'').slice(0,10))===p.businessDate)
+        .sort((a, b) => recordTime(b) - recordTime(a) || Number(b.recordId || 0) - Number(a.recordId || 0));
+      const page = paginateAdmin(rows, p);
+      if (resource === 'settlements' && String(p.summary) === '1') page.rows = page.rows.map(row => {
+        // Keep legacy contracts intact. New admin lists fetch each original
+        // voucher only when its detail is opened, avoiding multi-MB list bodies.
+        if (!row.offline) return row;
+        const { voucher, payment_voucher, ...summary } = row;
+        return { ...summary, hasVoucher: Boolean(row.hasVoucher || voucher || payment_voucher) };
+      });
+      return adminOK({ ...page, memberOptions: store.state.users.map(user => ({ memberId:user.member_id, memberName:user.nickName, phone:user.phone })) });
     }
     const found = items.find(({ user, record }) => String(record[key]) === id && (!p.memberId || String(user.member_id) === String(p.memberId)));
     if (method !== 'PUT' || !found) return adminFail('记录不存在或操作不支持');
     const { user, record } = found;
+    if (record.offlineTradeId) return adminFail('新版抢购记录必须审核对应付款任务，不能通过旧结算入口修改');
+    const linkedWarehouse = user.warehouse.find(item => item.order_id === record.order_id);
+    if (resource === 'fees' && linkedWarehouse?.offlineTradeId && linkedWarehouse.settlement_state !== 'settled') return adminFail('新版抢购尚未完成场次收款确认，不能通过服务费审核绕过结算');
     const approved = p.action === 'approve';
     if (!['approve','reject','resolve'].includes(p.action)) return adminFail('请选择有效操作');
     if (p.action === 'reject' && !String(p.remark || '').trim()) return adminFail('驳回必须填写原因');
@@ -468,15 +592,23 @@ export function sharedAdmin(store, route, p, actor, method) {
     return adminOK({}, '处理完成');
   }
   if (resource === 'products' && ['POST','PUT'].includes(method)) {
-    const price = Number(p.goods_min_price ?? p.price);
-    const stock = Number(p.stock ?? p.stock_num ?? p.spec?.[0]?.stock_num);
-    if (!String(p.goods_name ?? p.name ?? '').trim() || !Number.isFinite(price) || price <= 0 || price > 1000000 || !Number.isSafeInteger(stock) || stock < 0) return adminFail('商品名称、价格或库存不合法');
+    const current = method === 'PUT' ? store.state.catalog.find(x=>String(x.goods_id)===id) : null;
+    if (method === 'PUT' && !current) return adminFail('商品不存在');
+    const price = Number(p.goods_min_price ?? p.price ?? current?.goods_min_price);
+    const stock = Number(p.stock ?? p.stock_num ?? p.spec?.[0]?.stock_num ?? current?.spec?.[0]?.stock_num);
+    if (!String(p.goods_name ?? p.name ?? current?.goods_name ?? '').trim() || !Number.isFinite(price) || price <= 0 || price > 1000000 || !Number.isSafeInteger(stock) || stock < 0) return adminFail('商品名称、价格或库存不合法');
+    if (p.approvalStatus !== undefined && ![10,20].includes(Number(p.approvalStatus))) return adminFail('请选择上架或下架');
+    // Editors send their original stock; older full-row clients carry it in spec.
+    // A status-only update has neither and must never write a stale stock value.
+    const expectedStock = p.expectedStock ?? p.spec?.[0]?.stock_num;
+    if (current && expectedStock !== undefined && (!Number.isSafeInteger(expectedStock) || expectedStock !== Number(current.spec?.[0]?.stock_num))) return adminFail('库存已变化，请刷新商品列表后重新编辑');
     if (id && p.goods_id !== undefined && String(p.goods_id) !== id) return adminFail('不能修改商品编号');
     if (p.category_id!==undefined && !categories(store.state).some(c=>c.category_id===Number(p.category_id))) return adminFail('请选择已配置的商品分类');
     if (p.description!==undefined && (typeof p.description!=='string' || p.description.length>5000 || !safeContent(p.description))) return adminFail('商品描述仅支持5000字以内纯文本');
   }
   if (resource === 'notices' && ['POST','PUT'].includes(method) && !safeContent(p)) return adminFail('公告仅支持纯文本，不能包含 HTML 或脚本');
   if (resource === 'members' && method === 'PUT' && p.status !== undefined && !['0','1'].includes(String(p.status))) return adminFail('会员状态不合法');
+  if (resource === 'members' && method === 'PUT' && store.state.users.find(u=>String(u.member_id)===id)?.deletedAt) return adminFail('会员已删除，不能修改或恢复账号');
   if (resource === 'orders' && method === 'PUT') {
     const order = store.state.users.flatMap(u => u.orders).find(o => String(o.order_id) === id);
     const next = p.status || p.orderStatus;
@@ -500,11 +632,29 @@ export function sharedAdmin(store, route, p, actor, method) {
     if (order && ['evaluation','completed'].includes(next) && order.receipt_status?.value !== 20) return adminFail('请等待会员实际确认收货，后台不能代替会员收货');
     if (order && next === 'completed' && order.evaluation_status !== 20) return adminFail('请等待会员评价，后台不能生成虚假评价状态');
   }
+  const resumingMember = resource === 'members' && method === 'PUT' && String(p.status) === '0'
+    ? store.state.users.find(member => String(member.member_id) === id && member.status === '1')
+    : undefined;
   const result = adminBusinessApi(store, route, p, actor, method);
+  if (resumingMember && result.code === 200 && resumingMember.status === '0') {
+    revokeMemberSessions(store,id);
+    result.loginThrottlePhone = resumingMember.phone;
+  }
+  if (result.code === 200 && resource === 'members' && method === 'GET' && Array.isArray(result.data?.rows)) {
+    const names = new Map(store.state.users.map(u=>[u.member_id,u.nickName]));
+    for(const row of result.data.rows)row.parentName=names.get(Number(row.parentId)) || '';
+    for (const row of result.data.rows) { const member = store.state.users.find(member => member.member_id === row.memberId); row.advanceMinutes = advanceMinutesOf(member); row.grabLimit = member.grabLimit ?? null; row.effectiveGrabLimit = grabLimitOf(member, rules(store.state)); }
+  }
   if (result.code === 200 && resource === 'members' && method === 'PUT' && String(p.status) === '1') {
-    for (const [key,session] of Object.entries(store.state.sessions)) if (String(session.memberId) === id) delete store.state.sessions[key];
+    revokeMemberSessions(store,id);
   }
   return result;
+}
+function recordTime(row) {
+  const value = String(row.create_time || row.createdAt || row.businessDate || '');
+  // Legacy values are Beijing local time; new engine values carry a UTC offset.
+  const parsed = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) ? value.replace(' ', 'T') + '+08:00' : /^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T00:00:00+08:00' : value);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 function paginateAdmin(rows = [], p) {
   const size = Math.min(100, Math.max(1, Number(p.pageSize) || 10));

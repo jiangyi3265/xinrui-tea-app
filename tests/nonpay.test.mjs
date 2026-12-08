@@ -7,8 +7,8 @@ function setup() {
   const store=createMemoryStore({users:[],sessions:{},nextId:100,catalog:[],auctions:[],auctionBids:[],adminNotices:[],content:{}},()=>{},'shared');
   const admin=(route,p={},method='GET')=>sharedAdmin(store,'/tea'+route,p,{userName:'warehouse',userId:24},method);
   const h5=(route,p={},token='',method='POST')=>sharedH5(store,route,p,token,method);
-  for(const i of [1,2]) admin('/members',{phone:'1380013800'+i,nickName:'验收会员'+i,password:'local-password',payPassword:'246810'},'POST');
-  const token=h5('/member/accountLogin',{phone:'13800138001',password:'local-password'}).data.token;
+  for(const i of [1,2]) admin('/members',{phone:'1380013800'+i,nickName:'验收会员'+i,password:'135790',payPassword:'246810'},'POST');
+  const token=h5('/member/accountLogin',{phone:'13800138001',password:'135790'}).data.token;
   const user=store.state.users[0];
   user.orders.push({order_id:810,order_sn:'T810',status:'forwarding',pay_status:{value:20,text:'已付款'},receipt_status:{value:10},goods:[]});
   return {store,admin,h5,token,user};
@@ -40,7 +40,7 @@ test('shared shipping persists parcel details, remains idempotent after receipt 
   assert.equal(order.express_no,payload.expressNo);
   assert.equal(h5('/order/receipt',{order_id:810},token).code,1);
   assert.equal(admin('/orders/810',payload,'PUT').code,200); assert.equal(order.status,'evaluation');
-  const other=h5('/member/accountLogin',{phone:'13800138002',password:'local-password'}).data.token;
+  const other=h5('/member/accountLogin',{phone:'13800138002',password:'135790'}).data.token;
   assert.equal(h5('/order/express',{order_id:810},other).code,0);
 });
 
@@ -92,20 +92,20 @@ test('shared member writes reject wrong HTTP methods without mutating business s
 
 test('shared password change verifies current password and revokes all sessions, not other members',()=>{
   const {h5,token,user}=setup();
-  const second=h5('/member/accountLogin',{phone:user.phone,password:'local-password'}).data.token;
-  const other=h5('/member/accountLogin',{phone:'13800138002',password:'local-password'}).data.token;
+  const second=h5('/member/accountLogin',{phone:user.phone,password:'135790'}).data.token;
+  const other=h5('/member/accountLogin',{phone:'13800138002',password:'135790'}).data.token;
   user.passwordResetUntil=Date.now()+60000;
-  assert.equal(h5('/member/editPwd',{password:'changed-password',real_pwd:'changed-password'},token).code,0);
-  assert.equal(h5('/member/editPwd',{old_password:'local-password',password:'changed-password',real_pwd:'changed-password'},token).code,1);
+  assert.equal(h5('/member/editPwd',{password:'975310',real_pwd:'975310'},token).code,0);
+  assert.equal(h5('/member/editPwd',{old_password:'135790',password:'975310',real_pwd:'975310'},token).code,1);
   for(const old of [token,second]) assert.equal(h5('/member/getMemberDetails',{},old).code,-500);
   assert.equal(h5('/member/getMemberDetails',{},other).code,1);
-  assert.equal(h5('/member/accountLogin',{phone:user.phone,password:'local-password'}).code,0);
-  assert.equal(h5('/member/accountLogin',{phone:user.phone,password:'changed-password'}).code,1);
+  assert.equal(h5('/member/accountLogin',{phone:user.phone,password:'135790'}).code,0);
+  assert.equal(h5('/member/accountLogin',{phone:user.phone,password:'975310'}).code,1);
 });
 
 test('shared logout revokes only the current token and remains idempotent',()=>{
   const {h5,token,user}=setup();
-  const second=h5('/member/accountLogin',{phone:user.phone,password:'local-password'}).data.token;
+  const second=h5('/member/accountLogin',{phone:user.phone,password:'135790'}).data.token;
   assert.equal(h5('/member/logout',{},token).code,1);
   assert.equal(h5('/member/getMemberDetails',{},token).code,-500);
   assert.equal(h5('/member/getMemberDetails',{},second).code,1);
@@ -127,17 +127,17 @@ test('SMS stays closed; self-registration needs no SMS code, validates input and
   const {h5,store}=setup(), n=store.state.users.length;
   const r=h5('/v1/sms',{phone:'13800138111',sendType:'register'});
   assert.equal(r.code,0); assert.match(r.msg,/无需短信/);
-  assert.equal(h5('/member/registerAnAccount',{mobile:'13800138111',password:'local-password'},'','GET').code,0);
-  for(const bad of [{mobile:'1380013',password:'local-password'},{mobile:'13800138111',password:'short'},{mobile:'13800138111',password:'local-password',rest_password:'different'},{mobile:'13800138111',password:'local-password',invi_code:'NOPE'}])
+  assert.equal(h5('/member/registerAnAccount',{mobile:'13800138111',password:'135790'},'','GET').code,0);
+  for(const bad of [{mobile:'1380013',password:'135790'},{mobile:'13800138111',password:'short'},{mobile:'13800138111',password:'135790',rest_password:'different'},{mobile:'13800138111',password:'135790',invi_code:'NOPE'}])
     assert.equal(h5('/member/registerAnAccount',bad).code,0);
   assert.equal(store.state.users.length,n);
-  const made=h5('/member/registerAnAccount',{mobile:'13800138111',nickname:'自助会员',password:'local-password',rest_password:'local-password'});
+  const made=h5('/member/registerAnAccount',{mobile:'13800138111',nickname:'自助会员',password:'135790',rest_password:'135790'});
   assert.equal(made.code,1); assert.ok(made.data.token);
   assert.equal(store.state.users.length,n+1);
   const member=store.state.users.at(-1);
   assert.equal(member.e_card_number,'0.00'); assert.equal(member.score,'0.00'); assert.equal(member.amount,'0.00');
-  assert.equal(h5('/member/registerAnAccount',{mobile:'13800138111',password:'local-password'}).code,0);
-  assert.equal(h5('/member/accountLogin',{phone:'13800138111',password:'local-password'}).code,1);
+  assert.equal(h5('/member/registerAnAccount',{mobile:'13800138111',password:'135790'}).code,0);
+  assert.equal(h5('/member/accountLogin',{phone:'13800138111',password:'135790'}).code,1);
   assert.equal(store.state.users.length,n+1);
 });
 
